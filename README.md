@@ -10,6 +10,14 @@
 - **Git Worktree + 凭据隔离**：每个子任务独立分支与 Worktree、独立 `CODEX_HOME`、严格环境变量白名单，确保调度 Agent API Key 绝不透传给 Worker CLI。Linux 端还提供可选 `bwrap` 沙箱开关。
 - **人工介入友好**：支持查看实时会话时间线、发送追加指令、一键在外部终端接管 Codex 会话、审查 Diff 并安全合并分支。
 
+## 交流群
+
+欢迎加入 QQ 群交流使用问题与反馈（扫码加入）：
+
+<img src="assets/qq-group.jpg" alt="Pirten Orchestrator QQ 交流群二维码" width="280">
+
+> 二维码如果失效，请在 [Issues](../../issues) 留言。
+
 ## 下载安装
 
 前往 [Releases](../../releases) 下载对应平台的安装包：

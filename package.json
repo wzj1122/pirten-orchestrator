@@ -3,7 +3,7 @@
   "version": "0.11.3",
   "description": "Cross-platform desktop multi-agent CLI orchestrator for Pirten Developer Program with automatic 78–80 turn handoff",
   "main": "./out/main/index.js",
-  "author": {"name": "wzj1122", "email": "18293592881@163.com"},
+  "author": {"name": "wzj1122", "email": "76892511+wzj1122@users.noreply.github.com"},
   "homepage": "https://github.com/wzj1122/pirten-orchestrator",
   "license": "UNLICENSED",
   "scripts": {

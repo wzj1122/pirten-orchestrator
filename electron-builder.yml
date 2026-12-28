@@ -24,7 +24,7 @@ linux:
     - deb
     - rpm
     - tar.gz
-  maintainer: wzj1122 <18293592881@163.com>
+  maintainer: wzj1122 <76892511+wzj1122@users.noreply.github.com>
   category: Development
 win:
   icon: build/icon.png
