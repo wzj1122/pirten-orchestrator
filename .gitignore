@@ -22,6 +22,7 @@ src/main/dsh/
 src/main/mcp/
 src/shared/pirten-rules.ts
 # internal docs / tests of withheld code
+AGENTS.md
 MAINTENANCE.md
 tests/
 promo-video/

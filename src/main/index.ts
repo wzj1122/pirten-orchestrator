@@ -6,6 +6,7 @@ import type { CloseBehavior, CloseRequestEvent } from '@shared/types'
 import { AdapterRegistry } from './adapters/registry'
 import { prependManagedRuntimeToProcessPath, setManagedRuntimeRoot } from './adapters/runtime-bootstrap'
 import { AppDatabase } from './db/database'
+import { migrateLegacyElectronUserData } from './db/legacy-userdata-migration'
 import { Repositories } from './db/repositories'
 import { DshRuntimeManager } from './dsh/dsh-runtime'
 import { WorktreeManager } from './git/worktree-manager'
@@ -33,6 +34,7 @@ let mcpRef: PirtenMcpServer | null = null
 let dshRef: DshRuntimeManager | null = null
 let isQuitting = false
 let didCleanup = false
+let isBootstrapped = false
 
 function resolveAppIconPath(): string | null {
   const candidates = [
@@ -120,6 +122,25 @@ async function bootstrap(): Promise<void> {
   const userDataDir = app.getPath('userData')
   initAppLogger(userDataDir, { appVersion: getAppVersion() })
   initAutoUpdater((progress) => broadcastAppUpdateProgress(progress))
+
+  const legacyElectronDir = path.join(app.getPath('appData'), 'Electron')
+  try {
+    const migration = await migrateLegacyElectronUserData(userDataDir, legacyElectronDir)
+    if (migration.migrated) {
+      appLog(
+        'INFO',
+        'migration',
+        `migrated legacy userData from=${legacyElectronDir} items=${migration.copiedItems.join(',')}`
+      )
+    }
+  } catch (err) {
+    appLog(
+      'WARN',
+      'migration',
+      `legacy userData migration failed: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+
   setManagedRuntimeRoot(path.join(userDataDir, 'runtime'))
   prependManagedRuntimeToProcessPath()
   const dbPath = path.join(userDataDir, 'pirten-orchestrator.sqlite')
@@ -341,47 +362,60 @@ ipcMain.handle(
   }
 )
 
-app.whenReady().then(async () => {
-  await bootstrap()
-  createWindow()
-  setupTray()
-
-  app.on('activate', () => {
-    showMainWindow()
-  })
-})
-
-app.on('before-quit', (event) => {
-  if (didCleanup) return
-  event.preventDefault()
-  isQuitting = true
-  void (async () => {
-    try {
-      await Promise.allSettled([
-        engineRef?.shutdownAll(),
-        dshRef?.stop(),
-        mcpRef?.stop()
-      ])
-    } finally {
-      try {
-        dbRef?.close()
-      } catch {
-        // ignore
-      }
-      try {
-        tray?.destroy()
-        tray = null
-      } catch {
-        // ignore
-      }
-      didCleanup = true
-      app.exit(0)
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    appLog('INFO', 'lifecycle', 'second-instance blocked; focusing existing window')
+    if (isBootstrapped) {
+      showMainWindow()
     }
-  })()
-})
+  })
 
-app.on('window-all-closed', () => {
-  if (isQuitting && process.platform !== 'darwin') {
-    app.quit()
-  }
-})
+  app.whenReady().then(async () => {
+    await bootstrap()
+    isBootstrapped = true
+    createWindow()
+    setupTray()
+
+    app.on('activate', () => {
+      showMainWindow()
+    })
+  })
+
+  app.on('before-quit', (event) => {
+    if (didCleanup) return
+    event.preventDefault()
+    isQuitting = true
+    void (async () => {
+      try {
+        await Promise.allSettled([
+          engineRef?.shutdownAll(),
+          dshRef?.stop(),
+          mcpRef?.stop()
+        ])
+      } finally {
+        try {
+          dbRef?.close()
+        } catch {
+          // ignore
+        }
+        try {
+          tray?.destroy()
+          tray = null
+        } catch {
+          // ignore
+        }
+        didCleanup = true
+        app.exit(0)
+      }
+    })()
+  })
+
+  app.on('window-all-closed', () => {
+    if (isQuitting && process.platform !== 'darwin') {
+      app.quit()
+    }
+  })
+}

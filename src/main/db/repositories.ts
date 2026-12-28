@@ -341,34 +341,41 @@ export class Repositories {
     )
   }
 
+  private tryDecrypt(cipherText: unknown): { value: string; failed: boolean } {
+    if (cipherText === null || cipherText === undefined) return { value: '', failed: false }
+    const str = String(cipherText)
+    if (!str) return { value: '', failed: false }
+    try {
+      return { value: this.secrets.decrypt(str), failed: false }
+    } catch {
+      return { value: '', failed: true }
+    }
+  }
+
   private mapAccountWithSecret(
     row: Record<string, SqlValue>,
     activeSessions: number
   ): AccountWithSecret {
-    const apiKey = this.secrets.decrypt(String(row.api_key_encrypted))
-    const geminiApiKey =
-      row.gemini_api_key_encrypted === null || row.gemini_api_key_encrypted === undefined
-        ? null
-        : this.secrets.decrypt(String(row.gemini_api_key_encrypted))
-    const authToken =
-      row.auth_token_encrypted === null || row.auth_token_encrypted === undefined
-        ? null
-        : this.secrets.decrypt(String(row.auth_token_encrypted))
-    const refreshToken =
-      row.refresh_token_encrypted === null || row.refresh_token_encrypted === undefined
-        ? null
-        : this.secrets.decrypt(String(row.refresh_token_encrypted))
+    const apiKeyRes = this.tryDecrypt(row.api_key_encrypted)
+    const geminiRes = this.tryDecrypt(row.gemini_api_key_encrypted)
+    const authRes = this.tryDecrypt(row.auth_token_encrypted)
+    const refreshRes = this.tryDecrypt(row.refresh_token_encrypted)
     const tokenExpiresAt =
       row.token_expires_at === null || row.token_expires_at === undefined
         ? null
         : Number(row.token_expires_at)
 
     return {
-      ...this.mapAccountPublic(row, activeSessions, apiKey),
-      apiKey,
-      geminiApiKey: geminiApiKey || null,
-      authToken,
-      refreshToken,
+      ...this.mapAccountPublic(
+        row,
+        activeSessions,
+        apiKeyRes,
+        Boolean(authRes.value || refreshRes.value)
+      ),
+      apiKey: apiKeyRes.value,
+      geminiApiKey: geminiRes.value || null,
+      authToken: authRes.value || null,
+      refreshToken: refreshRes.value || null,
       tokenExpiresAt
     }
   }
@@ -376,10 +383,16 @@ export class Repositories {
   private mapAccountPublic(
     row: Record<string, SqlValue>,
     activeSessions: number,
-    decryptedKey?: string
+    decryptedKey?: { value: string; failed: boolean },
+    hasValidAuth?: boolean
   ): AccountRecord {
-    const rawKey = decryptedKey ?? this.secrets.decrypt(String(row.api_key_encrypted))
-    const hasWebAuth = Boolean(row.auth_token_encrypted || row.refresh_token_encrypted)
+    const keyRes = decryptedKey ?? this.tryDecrypt(row.api_key_encrypted)
+    const hasWebAuth =
+      hasValidAuth ??
+      Boolean(
+        this.tryDecrypt(row.auth_token_encrypted).value ||
+          this.tryDecrypt(row.refresh_token_encrypted).value
+      )
     let failureReasons: PirtenFailureReason[] = []
     if (row.failure_reasons_json) {
       try {
@@ -400,7 +413,11 @@ export class Repositories {
     return {
       id: String(row.id),
       name: String(row.name),
-      apiKeyMasked: rawKey ? maskSecret(rawKey) : '免密 / 本地',
+      apiKeyMasked: keyRes.failed
+        ? '需重新登录 / 更新密钥'
+        : keyRes.value
+          ? maskSecret(keyRes.value)
+          : '免密 / 本地',
       baseUrl: String(row.base_url),
       wsBaseUrl: String(row.ws_base_url),
       model: String(row.model),
@@ -528,13 +545,17 @@ export class Repositories {
   }
 
   private mapSupervisorPublic(row: Record<string, SqlValue>): SupervisorProfile {
-    const rawKey = this.secrets.decrypt(String(row.api_key_encrypted))
+    const keyRes = this.tryDecrypt(row.api_key_encrypted)
     return {
       id: String(row.id),
       name: String(row.name),
       provider: String(row.provider) as SupervisorProvider,
       baseUrl: String(row.base_url),
-      apiKeyMasked: rawKey ? maskSecret(rawKey) : '免密 / 本地',
+      apiKeyMasked: keyRes.failed
+        ? '需重新填写密钥'
+        : keyRes.value
+          ? maskSecret(keyRes.value)
+          : '免密 / 本地',
       model: String(row.model),
       isDefault: Number(row.is_default) === 1,
       createdAt: Number(row.created_at)
@@ -542,14 +563,18 @@ export class Repositories {
   }
 
   private mapSupervisorWithSecret(row: Record<string, SqlValue>): SupervisorProfileWithSecret {
-    const apiKey = this.secrets.decrypt(String(row.api_key_encrypted))
+    const keyRes = this.tryDecrypt(row.api_key_encrypted)
     return {
       id: String(row.id),
       name: String(row.name),
       provider: String(row.provider) as SupervisorProvider,
       baseUrl: String(row.base_url),
-      apiKeyMasked: apiKey ? maskSecret(apiKey) : '免密 / 本地',
-      apiKey,
+      apiKeyMasked: keyRes.failed
+        ? '需重新填写密钥'
+        : keyRes.value
+          ? maskSecret(keyRes.value)
+          : '免密 / 本地',
+      apiKey: keyRes.value,
       model: String(row.model),
       isDefault: Number(row.is_default) === 1,
       createdAt: Number(row.created_at)
