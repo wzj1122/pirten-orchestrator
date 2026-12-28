@@ -218,7 +218,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="page-head">
         <div>
           <h1>环境与设置</h1>
-          <p>自动检测与一键安装 DSH（必装）及 Codex CLI / Claude Code / OpenCode，配置交接与隔离护栏</p>
+          <p>自动检测与一键安装 DSH（必装）及 Codex CLI / OpenCode / Gemini CLI，配置交接与隔离护栏</p>
         </div>
         <Space size="small">
           {onOpenOnboarding && (
@@ -345,28 +345,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )
           })()}
 
-          {(['codex', 'claude-code', 'opencode', 'gemini-cli'] as CliType[]).map((cliType) => {
+          {(['codex', 'opencode', 'gemini-cli'] as CliType[]).map((cliType) => {
             const info = envCheck?.adapters.find((a) => a.type === cliType)
             const upd = updateInfo[cliType]
             const hasUpdate = Boolean(upd?.hasUpdate)
             const key =
               cliType === 'codex'
                 ? 'codexBinaryPath'
-                : cliType === 'claude-code'
-                  ? 'claudeBinaryPath'
-                  : cliType === 'gemini-cli'
-                    ? 'geminiBinaryPath'
-                    : 'opencodeBinaryPath'
+                : cliType === 'gemini-cli'
+                  ? 'geminiBinaryPath'
+                  : 'opencodeBinaryPath'
             const isDefault = settings.defaultCliType === cliType
             const currentVal = settings[key] ?? (cliType === 'gemini-cli' ? 'gemini' : '')
             const shortTitle =
               cliType === 'codex'
                 ? 'Codex CLI'
-                : cliType === 'claude-code'
-                  ? 'Claude Code'
-                  : cliType === 'gemini-cli'
-                    ? 'Gemini CLI'
-                    : 'OpenCode'
+                : cliType === 'gemini-cli'
+                  ? 'Gemini CLI'
+                  : 'OpenCode'
             return (
               <div key={cliType} className="cli-card">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -408,7 +404,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     自定义路径
                   </Button>
                   {currentVal &&
-                    !['codex', 'claude', 'opencode', 'gemini'].includes(currentVal.trim()) && (
+                    !['codex', 'opencode', 'gemini'].includes(currentVal.trim()) && (
                       <Button
                         size="small"
                         onClick={() => {

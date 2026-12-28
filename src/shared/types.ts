@@ -1,4 +1,4 @@
-export type CliType = 'codex' | 'claude-code' | 'opencode' | 'gemini-cli'
+export type CliType = 'codex' | 'opencode' | 'gemini-cli'
 
 export type InstallTarget = 'dsh' | CliType
 
@@ -440,7 +440,6 @@ export interface CliUpdateInfo {
 
 export interface AppSettings {
   codexBinaryPath: string
-  claudeBinaryPath: string
   opencodeBinaryPath: string
   geminiBinaryPath?: string
   geminiCliPreference?: 'gemini-cli' | 'opencode'
@@ -572,7 +571,6 @@ export interface EnvironmentCheckResult {
   }
   git: { available: boolean; version: string | null; error?: string }
   codex: { available: boolean; version: string | null; path: string | null; error?: string }
-  claude: { available: boolean; version: string | null; path: string | null; error?: string }
   opencode: { available: boolean; version: string | null; path: string | null; error?: string }
   bwrap: { available: boolean; version: string | null; error?: string }
   adapters: Array<{

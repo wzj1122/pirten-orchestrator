@@ -49,7 +49,7 @@ foreach ($tool in @(
 # 2. CLI 与 .cmd / 无后缀 POSIX shim 陷阱检测
 Write-Host ""
 Write-Host "--- CLI 可执行文件解析检查 ---" -ForegroundColor Cyan
-foreach ($bin in @('dsh', 'codex', 'claude', 'opencode', 'gemini')) {
+foreach ($bin in @('dsh', 'codex', 'opencode', 'gemini')) {
   $whereOut = (& where.exe $bin 2>$null)
   if (-not $whereOut) {
     $level = if ($bin -eq 'dsh') { 'WARN' } else { 'WARN' }

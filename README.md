@@ -13,7 +13,7 @@
   - 实时展示对话、思考过程、工具调用、子任务监控，以及完整的 **上下文注入与状态事件**（`AGENTS.md`、运行环境与权限、工作目录、时间上下文、技能目录/调用、会话引用、自动压缩摘要、模型重试、斜杠命令、Token 上限提示等）。
   - 支持 `/compact`、`/plan`、`/goal` 原生斜杠命令与空闲时自动唤醒验收。
 - **多编程 CLI 并发与自动协议匹配**
-  - 支持 **Codex CLI**、**Claude Code**、**OpenCode**、**Gemini CLI**。
+  - 支持 **Codex CLI**、**OpenCode**、**Gemini CLI**。
   - 在「可用模型」页实时同步 Pirten 可用模型状态、输出速度与首字延迟，支持统一配置 **默认思考强度**（`low` / `medium` / `high` / `xhigh` / `persistent`）。
 - **多账号池与容错冷却**
   - 按通过率与并发上限分配槽位。
@@ -63,7 +63,7 @@ Get-FileHash .\Pirten-Orchestrator-*-win-x64-Setup.exe -Algorithm SHA256
 
 ## 快速上手
 
-1. **前置条件**：本机安装 **Git**；官方编程 CLI（Codex / Claude Code / OpenCode / Gemini CLI）和 DSH 均可直接在软件内一键安装。
+1. **前置条件**：本机安装 **Git**；官方编程 CLI（Codex / OpenCode / Gemini CLI）和 DSH 均可直接在软件内一键安装。
 2. **首次启动引导**：
    - 自动检测或安装 Node.js / DSH / 所选编程 CLI。
    - 配置主调度模型 API（OpenAI 兼容 / Anthropic 协议，或自动接入本机 Magpie）。

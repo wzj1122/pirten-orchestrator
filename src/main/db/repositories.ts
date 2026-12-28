@@ -53,7 +53,6 @@ function newId(prefix: string): string {
 function defaultSettings(): AppSettings {
   return {
     codexBinaryPath: 'codex',
-    claudeBinaryPath: 'claude',
     opencodeBinaryPath: 'opencode',
     geminiBinaryPath: 'gemini',
     geminiCliPreference: 'gemini-cli',
@@ -1251,6 +1250,9 @@ export class Repositories {
       } catch {
         // Ignore malformed setting value and keep default
       }
+    }
+    if ((base.defaultCliType as string) === 'claude-code') {
+      base.defaultCliType = 'codex'
     }
     return base
   }

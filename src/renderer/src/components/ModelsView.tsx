@@ -472,8 +472,8 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
         <strong style={{ color: 'var(--text)', display: 'block', marginBottom: 4 }}>
           自动协议与客户端适配说明（无需手动修改请求头）
         </strong>
-        <div>• <strong>gemini-4-neon-high</strong>：经实测 Pirten 上游 <code>/v1beta</code> 仅放行 <strong>Gemini CLI</strong> 与 <strong>OpenCode</strong> 客户端（使用 <code>Claude Code</code> / <code>Codex CLI</code> 会被上游返回 HTTP 403，因 <code>user-agent=agent</code> 如实透传客户端 UA）。</div>
-        <div>• <strong>gpt-6.3-astra / gpt-6.2-sol</strong>：经实测 Pirten 上游仅开放 <strong>OpenAI Responses（<code>/v1/responses</code>）</strong>，支持 <strong>Codex CLI</strong> 与 <strong>OpenCode</strong>（经 Magpie 走 Anthropic Messages 会返回 HTTP 400）。</div>
+        <div>• <strong>gemini-4-neon-high</strong>：经实测 Pirten 上游 <code>/v1beta</code> 仅放行 <strong>Gemini CLI</strong> 与 <strong>OpenCode</strong> 客户端（使用其他客户端会被上游返回 HTTP 403）。</div>
+        <div>• <strong>gpt-6.3-astra / gpt-6.2-sol</strong>：经实测 Pirten 上游仅开放 <strong>OpenAI Responses（<code>/v1/responses</code>）</strong>，支持 <strong>Codex CLI</strong> 与 <strong>OpenCode</strong>。</div>
       </div>
     </div>
   )

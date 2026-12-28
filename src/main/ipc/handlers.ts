@@ -390,7 +390,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     const s = repos.getSettings()
     return adapters.checkEnvironment({
       codexBinaryPath: s.codexBinaryPath,
-      claudeBinaryPath: s.claudeBinaryPath,
       opencodeBinaryPath: s.opencodeBinaryPath,
       geminiBinaryPath: s.geminiBinaryPath
     })
@@ -416,7 +415,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     const s = repos.getSettings()
     const env = await adapters.checkEnvironment({
       codexBinaryPath: s.codexBinaryPath,
-      claudeBinaryPath: s.claudeBinaryPath,
       opencodeBinaryPath: s.opencodeBinaryPath,
       geminiBinaryPath: s.geminiBinaryPath
     })
@@ -538,11 +536,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     const configuredCliPath =
       selectedCli === 'codex'
         ? s.codexBinaryPath
-        : selectedCli === 'claude-code'
-          ? s.claudeBinaryPath
-          : selectedCli === 'gemini-cli'
-            ? s.geminiBinaryPath
-            : s.opencodeBinaryPath
+        : selectedCli === 'gemini-cli'
+          ? s.geminiBinaryPath
+          : s.opencodeBinaryPath
 
     let cliPath = await resolveCliBinary(selectedCli, configuredCliPath)
     let cliVersion: string | null = null
@@ -584,7 +580,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       const patch: Partial<AppSettings> = { defaultCliType: selectedCli }
       if (cliPath) {
         if (selectedCli === 'codex') patch.codexBinaryPath = cliPath
-        else if (selectedCli === 'claude-code') patch.claudeBinaryPath = cliPath
         else if (selectedCli === 'gemini-cli') patch.geminiBinaryPath = cliPath
         else patch.opencodeBinaryPath = cliPath
       }

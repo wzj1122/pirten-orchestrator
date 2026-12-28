@@ -61,12 +61,6 @@ const CLI_CHOICES: Array<{
     desc: '默认优先适配器，支持独立 CODEX_HOME 隔离、rollout 精确计轮与无感交接。'
   },
   {
-    type: 'claude-code',
-    name: 'Claude Code',
-    pkg: '@anthropic-ai/claude-code',
-    desc: '支持 stream-json 解析、独立 CLAUDE_CONFIG_DIR 隔离与 --resume 会话续跑。'
-  },
-  {
     type: 'opencode',
     name: 'OpenCode',
     pkg: 'opencode-ai',
@@ -440,7 +434,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               {/* Pick 1 of 3 Coding CLIs */}
               <div>
                 <div className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span>选择要安装的编程 CLI（四选一，后续可在「环境与设置」随时增装或切换）</span>
+                  <span>选择要安装的编程 CLI（三选一，后续可在「环境与设置」随时增装或切换）</span>
                 </div>
                 <div className="engine-grid">
                   {CLI_CHOICES.map((item) => {

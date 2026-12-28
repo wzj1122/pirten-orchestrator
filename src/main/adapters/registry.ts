@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { CliType, EnvironmentCheckResult } from '@shared/types'
-import { ClaudeCodeAdapter } from './claude-code-adapter'
 import {
   CLI_PACKAGES,
   DSH_PACKAGE,
@@ -19,7 +18,6 @@ const execFileAsync = promisify(execFile)
 
 export interface BinaryPathSettings {
   codexBinaryPath?: string
-  claudeBinaryPath?: string
   opencodeBinaryPath?: string
   geminiBinaryPath?: string
 }
@@ -29,7 +27,6 @@ export class AdapterRegistry {
 
   constructor() {
     this.register(new CodexAdapter())
-    this.register(new ClaudeCodeAdapter())
     this.register(new OpenCodeAdapter())
     this.register(new GeminiCliAdapter())
   }
@@ -96,7 +93,7 @@ export class AdapterRegistry {
       }
     }
 
-    const [node, npm, dsh, git, bwrap, codex, claude, opencode, gemini] = await Promise.all([
+    const [node, npm, dsh, git, bwrap, codex, opencode, gemini] = await Promise.all([
       resolveNodeInfo(),
       resolveNpmInfo(),
       checkDsh(),
@@ -105,14 +102,12 @@ export class AdapterRegistry {
         ? checkTool('bwrap', ['--version'])
         : Promise.resolve({ available: false, version: null }),
       this.get('codex').checkEnvironment(paths.codexBinaryPath),
-      this.get('claude-code').checkEnvironment(paths.claudeBinaryPath),
       this.get('opencode').checkEnvironment(paths.opencodeBinaryPath),
       this.get('gemini-cli').checkEnvironment(paths.geminiBinaryPath)
     ])
 
     const checkByType = {
       codex,
-      'claude-code': claude,
       opencode,
       'gemini-cli': gemini
     }
@@ -137,7 +132,6 @@ export class AdapterRegistry {
       dsh,
       git,
       codex,
-      claude,
       opencode,
       bwrap,
       adapters

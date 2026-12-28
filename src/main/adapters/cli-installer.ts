@@ -34,11 +34,6 @@ export const CLI_PACKAGES: Record<CliType, { npmPackage: string; defaultBin: str
     defaultBin: 'codex',
     displayName: 'Codex CLI'
   },
-  'claude-code': {
-    npmPackage: '@anthropic-ai/claude-code',
-    defaultBin: 'claude',
-    displayName: 'Claude Code'
-  },
   opencode: {
     npmPackage: 'opencode-ai',
     defaultBin: 'opencode',
@@ -659,7 +654,6 @@ export async function checkAllCliUpdates(
   const targets: Array<[InstallTarget, string]> = [
     ['dsh', DSH_PACKAGE.npmPackage],
     ['codex', CLI_PACKAGES.codex.npmPackage],
-    ['claude-code', CLI_PACKAGES['claude-code'].npmPackage],
     ['opencode', CLI_PACKAGES.opencode.npmPackage],
     ['gemini-cli', CLI_PACKAGES['gemini-cli'].npmPackage]
   ]
