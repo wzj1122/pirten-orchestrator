@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Button, Modal, Radio, Space, message, notification } from 'antd'
+import { Button, Checkbox, Modal, Radio, Space, message, notification } from 'antd'
 import { Bot, Cpu, KeyRound, MessageSquare, Settings, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { PIRTEN_HARD_MAX_INPUT_TOKENS, PIRTEN_HARD_MAX_TURNS } from '@shared/pirten-rules'
 import type {
@@ -34,6 +34,7 @@ export default function App() {
   const [onboardingChecked, setOnboardingChecked] = useState(false)
   const [closeModal, setCloseModal] = useState<CloseRequestEvent | null>(null)
   const [closeChoice, setCloseChoice] = useState<CloseBehavior>('minimize-to-tray')
+  const [rememberCloseChoice, setRememberCloseChoice] = useState(false)
   const [dshState, setDshState] = useState<DshRuntimeState>({
     status: 'stopped',
     url: null,
@@ -111,6 +112,7 @@ export default function App() {
     })
     const offCloseReq = window.pirtenApi.onCloseRequested((evt) => {
       setCloseChoice(evt.currentBehavior)
+      setRememberCloseChoice(false)
       setCloseModal(evt)
     })
     return () => {
@@ -332,7 +334,7 @@ export default function App() {
         title={
           closeModal?.reason === 'tasks-running'
             ? `仍有 ${closeModal.activeWorkers} 个子任务正在运行`
-            : '选择关闭主窗口时的默认行为'
+            : '关闭主窗口'
         }
         onCancel={() => setCloseModal(null)}
         footer={
@@ -370,11 +372,11 @@ export default function App() {
                   setCloseModal(null)
                   void window.pirtenApi.confirmWindowClose({
                     action: closeChoice,
-                    remember: true
+                    remember: rememberCloseChoice
                   })
                 }}
               >
-                确认并记住
+                确认
               </Button>
             </Space>
           )
@@ -388,7 +390,7 @@ export default function App() {
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              之后点击关闭按钮将默认执行你的选择（也可随时在「环境与设置」修改）：
+              请选择本次关闭主窗口时的操作：
             </div>
             <Radio.Group
               value={closeChoice}
@@ -408,6 +410,13 @@ export default function App() {
                 </div>
               </Radio>
             </Radio.Group>
+            <Checkbox
+              checked={rememberCloseChoice}
+              onChange={(e) => setRememberCloseChoice(e.target.checked)}
+              style={{ marginTop: 4, fontSize: 12.5, color: 'var(--text-secondary)' }}
+            >
+              记住我的选择，下次不再询问（可随时在「环境与设置」修改）
+            </Checkbox>
           </div>
         )}
       </Modal>

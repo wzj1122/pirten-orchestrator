@@ -7,6 +7,7 @@ import type {
   AppUpdateProgress,
   CliType,
   CliUpdateInfo,
+  CloseBehavior,
   EnvironmentCheckResult,
   InstallOptions,
   InstallTarget,
@@ -459,9 +460,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="field-label">关闭主窗口时</div>
             <Select
               style={{ width: '100%' }}
-              value={settings.closeBehavior ?? 'minimize-to-tray'}
-              onChange={(v) => void update({ closeBehavior: v })}
+              value={
+                settings.closeBehaviorPrompted
+                  ? (settings.closeBehavior ?? 'minimize-to-tray')
+                  : 'ask'
+              }
+              onChange={(v) => {
+                if (v === 'ask') {
+                  void update({ closeBehaviorPrompted: false })
+                } else {
+                  void update({
+                    closeBehavior: v as CloseBehavior,
+                    closeBehaviorPrompted: true
+                  })
+                }
+              }}
               options={[
+                { value: 'ask', label: '每次关闭时询问' },
                 { value: 'minimize-to-tray', label: '隐藏到系统托盘（后台继续运行）' },
                 { value: 'quit', label: '直接彻底退出（停止所有子任务与 DSH）' }
               ]}
