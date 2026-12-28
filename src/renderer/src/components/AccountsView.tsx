@@ -26,6 +26,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerMode, setDrawerMode] = useState<'login' | 'register'>('login')
   const [bindAccountId, setBindAccountId] = useState<string | undefined>(undefined)
+  const [reauthEmail, setReauthEmail] = useState<string | undefined>(undefined)
   const [syncing, setSyncing] = useState(false)
   const [syncingMagpie, setSyncingMagpie] = useState(false)
   const [magpieInfo, setMagpieInfo] = useState<MagpieDetectionResult | null>(null)
@@ -55,9 +56,10 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
     }
   }
 
-  const openAuth = (mode: 'login' | 'register', accountId?: string) => {
+  const openAuth = (mode: 'login' | 'register', accountId?: string, initialEmail?: string) => {
     setDrawerMode(mode)
     setBindAccountId(accountId)
+    setReauthEmail(initialEmail)
     setDrawerOpen(true)
   }
 
@@ -168,7 +170,15 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               width: 205,
               render: (v: string, acc) => (
                 <Space size={6} style={{ whiteSpace: 'nowrap' }}>
-                  <span className="mono" style={{ whiteSpace: 'nowrap' }}>{v || '未获取'}</span>
+                  <span
+                    className="mono"
+                    style={{
+                      whiteSpace: 'nowrap',
+                      color: acc.needsReauth ? '#f87171' : undefined
+                    }}
+                  >
+                    {v || '未获取'}
+                  </span>
                   {acc.magpieProviderId && <Tag color="purple" style={{ margin: 0 }}>{acc.magpieProviderId}</Tag>}
                 </Space>
               )
@@ -229,8 +239,9 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             },
             {
               title: '状态',
-              width: 92,
+              width: 108,
               render: (_v, acc) => {
+                if (acc.needsReauth) return <Tag color="error" style={{ margin: 0 }}>需重新登录</Tag>
                 const now = Date.now()
                 if (acc.dailyLimitedUntil && acc.dailyLimitedUntil > now) return <Tag color="red" style={{ margin: 0 }}>日额度冷却</Tag>
                 if (acc.cooldownUntil && acc.cooldownUntil > now) return <Tag color="orange" style={{ margin: 0 }}>429 退避</Tag>
@@ -239,34 +250,51 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             },
             {
               title: '操作',
-              width: 158,
-              render: (_v, acc) => (
-                <Space size={6} style={{ whiteSpace: 'nowrap' }}>
-                  {acc.hasWebAuth ? (
-                    <Button size="small" loading={syncing} onClick={() => void handleSyncOne(acc.id)}>
-                      同步
+              width: 215,
+              render: (_v, acc) => {
+                const emailHint = acc.name.includes('@') ? acc.name : undefined
+                return (
+                  <Space size={6} style={{ whiteSpace: 'nowrap' }}>
+                    {acc.needsReauth || !acc.hasWebAuth ? (
+                      <Button
+                        size="small"
+                        type="primary"
+                        onClick={() => openAuth('login', acc.id, emailHint)}
+                      >
+                        重新登录
+                      </Button>
+                    ) : (
+                      <>
+                        <Button size="small" loading={syncing} onClick={() => void handleSyncOne(acc.id)}>
+                          同步
+                        </Button>
+                        <Tooltip title="重新登录以刷新凭据与密钥">
+                          <Button
+                            size="small"
+                            onClick={() => openAuth('login', acc.id, emailHint)}
+                          >
+                            重登
+                          </Button>
+                        </Tooltip>
+                      </>
+                    )}
+                    <Button
+                      size="small"
+                      onClick={() =>
+                        void window.pirtenApi.updateAccount({ id: acc.id, enabled: !acc.enabled })
+                      }
+                    >
+                      {acc.enabled ? '停用' : '启用'}
                     </Button>
-                  ) : (
-                    <Button size="small" onClick={() => openAuth('login', acc.id)}>
-                      绑定
-                    </Button>
-                  )}
-                  <Button
-                    size="small"
-                    onClick={() =>
-                      void window.pirtenApi.updateAccount({ id: acc.id, enabled: !acc.enabled })
-                    }
-                  >
-                    {acc.enabled ? '停用' : '启用'}
-                  </Button>
-                  <Button
-                    size="small"
-                    danger
-                    icon={<Trash2 size={12} />}
-                    onClick={() => void window.pirtenApi.deleteAccount(acc.id)}
-                  />
-                </Space>
-              )
+                    <Button
+                      size="small"
+                      danger
+                      icon={<Trash2 size={12} />}
+                      onClick={() => void window.pirtenApi.deleteAccount(acc.id)}
+                    />
+                  </Space>
+                )
+              }
             }
           ]}
         />
@@ -276,6 +304,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
         open={drawerOpen}
         initialMode={drawerMode}
         accountId={bindAccountId}
+        initialEmail={reauthEmail}
         onClose={() => setDrawerOpen(false)}
         onSuccess={(note) => message.success(note)}
       />

@@ -20,6 +20,7 @@ import {
 import { PirtenMcpServer } from './mcp/pirten-mcp-server'
 import { AccountPool } from './orchestrator/account-pool'
 import { OrchestratorEngine } from './orchestrator/orchestrator-engine'
+import { proactivelyRefreshExpiringTokens } from './pirten/pirten-auth-service'
 import { SecretStore, setSafeStorage } from './security/secret-store'
 import { syncAccountsToMagpie } from './supervisor/magpie-detector'
 import { getAppVersion, initAutoUpdater } from './update/app-updater'
@@ -32,6 +33,7 @@ let reposRef: Repositories | null = null
 let dbRef: AppDatabase | null = null
 let mcpRef: PirtenMcpServer | null = null
 let dshRef: DshRuntimeManager | null = null
+let tokenRefreshTimer: NodeJS.Timeout | null = null
 let isQuitting = false
 let didCleanup = false
 let isBootstrapped = false
@@ -258,6 +260,33 @@ async function bootstrap(): Promise<void> {
 
   // Start isolated clean `dsh web` workspace asynchronously (non-blocking)
   void dshRuntime.start()
+
+  // Proactively keep Pirten web auth tokens renewed independent of renderer sync interval
+  const runProactiveTokenRefresh = () => {
+    void proactivelyRefreshExpiringTokens(repos)
+      .then(({ refreshed, expired }) => {
+        if (refreshed > 0 || expired.length > 0) {
+          appLog(
+            'INFO',
+            'pirten-auth',
+            `proactive token refresh: refreshed=${refreshed} expired=${expired.length}`
+          )
+          broadcastState({
+            appVersion: getAppVersion(),
+            accounts: repos.listAccounts(accountPool.getActiveCounts()),
+            supervisorProfiles: repos.listSupervisorProfiles(),
+            runs: repos.listRuns(),
+            tasks: repos.listTasks(),
+            sessions: repos.listSessions(),
+            settings: repos.getSettings()
+          })
+        }
+      })
+      .catch(() => {})
+  }
+  runProactiveTokenRefresh()
+  tokenRefreshTimer = setInterval(runProactiveTokenRefresh, 10 * 60_000)
+  tokenRefreshTimer.unref()
 }
 
 function createWindow(): void {
@@ -388,6 +417,10 @@ if (!gotSingleInstanceLock) {
     if (didCleanup) return
     event.preventDefault()
     isQuitting = true
+    if (tokenRefreshTimer) {
+      clearInterval(tokenRefreshTimer)
+      tokenRefreshTimer = null
+    }
     void (async () => {
       try {
         await Promise.allSettled([

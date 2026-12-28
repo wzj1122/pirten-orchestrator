@@ -104,6 +104,7 @@ export interface AccountRecord {
   cooldownUntil: number | null
   dailyLimitedUntil: number | null
   hasWebAuth: boolean
+  needsReauth?: boolean
   hasGeminiKey?: boolean
   pirtenUserId: string | null
   strategyMode: StrategyMode

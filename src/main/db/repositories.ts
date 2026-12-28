@@ -341,6 +341,13 @@ export class Repositories {
     )
   }
 
+  clearAccountAuthTokens(accountId: string): void {
+    this.exec(
+      'UPDATE accounts SET auth_token_encrypted = NULL, refresh_token_encrypted = NULL, token_expires_at = NULL WHERE id = ?',
+      [accountId]
+    )
+  }
+
   private tryDecrypt(cipherText: unknown): { value: string; failed: boolean } {
     if (cipherText === null || cipherText === undefined) return { value: '', failed: false }
     const str = String(cipherText)
@@ -370,7 +377,8 @@ export class Repositories {
         row,
         activeSessions,
         apiKeyRes,
-        Boolean(authRes.value || refreshRes.value)
+        Boolean(authRes.value || refreshRes.value),
+        authRes.failed || refreshRes.failed
       ),
       apiKey: apiKeyRes.value,
       geminiApiKey: geminiRes.value || null,
@@ -384,15 +392,22 @@ export class Repositories {
     row: Record<string, SqlValue>,
     activeSessions: number,
     decryptedKey?: { value: string; failed: boolean },
-    hasValidAuth?: boolean
+    hasValidAuth?: boolean,
+    authFailed?: boolean
   ): AccountRecord {
     const keyRes = decryptedKey ?? this.tryDecrypt(row.api_key_encrypted)
-    const hasWebAuth =
-      hasValidAuth ??
-      Boolean(
-        this.tryDecrypt(row.auth_token_encrypted).value ||
-          this.tryDecrypt(row.refresh_token_encrypted).value
-      )
+    let hasWebAuth: boolean
+    let authDecryptFailed: boolean
+    if (hasValidAuth !== undefined && authFailed !== undefined) {
+      hasWebAuth = hasValidAuth
+      authDecryptFailed = authFailed
+    } else {
+      const authRes = this.tryDecrypt(row.auth_token_encrypted)
+      const refreshRes = this.tryDecrypt(row.refresh_token_encrypted)
+      hasWebAuth = Boolean(authRes.value || refreshRes.value)
+      authDecryptFailed = authRes.failed || refreshRes.failed
+    }
+    const needsReauth = keyRes.failed || authDecryptFailed || (!hasWebAuth && !keyRes.value)
     let failureReasons: PirtenFailureReason[] = []
     if (row.failure_reasons_json) {
       try {
@@ -429,6 +444,7 @@ export class Repositories {
       cooldownUntil: row.cooldown_until === null ? null : Number(row.cooldown_until),
       dailyLimitedUntil: row.daily_limited_until === null ? null : Number(row.daily_limited_until),
       hasWebAuth,
+      needsReauth,
       hasGeminiKey: Boolean(row.gemini_api_key_encrypted),
       pirtenUserId: row.pirten_user_id === null || row.pirten_user_id === undefined ? null : String(row.pirten_user_id),
       strategyMode: (row.strategy_mode ? String(row.strategy_mode) : 'manual') as StrategyMode,

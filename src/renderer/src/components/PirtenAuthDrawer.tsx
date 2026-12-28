@@ -8,6 +8,7 @@ interface PirtenAuthDrawerProps {
   open: boolean
   initialMode: 'login' | 'register'
   accountId?: string
+  initialEmail?: string
   onClose: () => void
   onSuccess: (note: string) => void
 }
@@ -16,6 +17,7 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
   open,
   initialMode,
   accountId,
+  initialEmail,
   onClose,
   onSuccess
 }) => {
@@ -38,7 +40,12 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
     setMode(initialMode)
     setErrorText(null)
     setTurnstileToken('')
-  }, [initialMode, open])
+    if (open) {
+      setEmail(initialEmail ?? '')
+      setPassword('')
+      setVerifyCode('')
+    }
+  }, [initialMode, initialEmail, open])
 
   useEffect(() => {
     if (!open) return
@@ -178,7 +185,11 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
 
   return (
     <Drawer
-      title="Pirten 账号登录 / 注册（原生直连）"
+      title={
+        accountId && mode === 'login'
+          ? '重新登录 Pirten 账号'
+          : 'Pirten 账号登录 / 注册（原生直连）'
+      }
       open={open}
       onClose={onClose}
       width={480}
@@ -195,6 +206,15 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
           { key: 'register', label: '注册新账号' }
         ]}
       />
+
+      {accountId && mode === 'login' && (
+        <Alert
+          type="info"
+          showIcon
+          message="重新登录将刷新 API Key、Gemini 密钥以及后台自动续期令牌。"
+          style={{ marginBottom: 14 }}
+        />
+      )}
 
       {errorText && (
         <Alert type="error" showIcon message={errorText} style={{ marginBottom: 14 }} />
