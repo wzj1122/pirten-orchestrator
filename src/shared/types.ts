@@ -512,26 +512,6 @@ export interface DshStreamEvent {
   modelLabel?: string
 }
 
-export interface PirtenSandboxStatus {
-  eligibility: {
-    allowed: boolean
-    judged: number
-    pass_rate_pct: number
-    min_judged: number
-    pass_percent: number
-  }
-  sandbox: {
-    state: string
-    has_workspace: boolean
-    workspace_bytes: number
-    workspace_max_bytes: number
-    active_containers: number
-    max_containers: number
-    idle_sleep_in_seconds: number | null
-    cleanup_in_seconds: number | null
-  }
-}
-
 export interface PirtenQualitySessionItem {
   id: string
   verdict: 'pass' | 'fail' | 'in_progress' | 'pending' | string

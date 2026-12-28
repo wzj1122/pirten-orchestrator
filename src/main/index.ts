@@ -436,23 +436,6 @@ if (!gotSingleInstanceLock) {
     }
   })
 
-  app.on('web-contents-created', (_event, contents) => {
-    if (contents.getType() !== 'webview') return
-    contents.setWindowOpenHandler(({ url }) => {
-      try {
-        const parsed = new URL(url)
-        if (parsed.origin === 'https://free.pirten.com' || parsed.origin === 'https://ide.pirten.com') {
-          void contents.loadURL(url)
-          return { action: 'deny' }
-        }
-      } catch {
-        // ignore invalid URL
-      }
-      void openSafeLink(url)
-      return { action: 'deny' }
-    })
-  })
-
   app.whenReady().then(async () => {
     await bootstrap()
     isBootstrapped = true

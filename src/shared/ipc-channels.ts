@@ -23,7 +23,6 @@ export const IPC = {
   PIRTEN_GET_MODEL_STATUS: 'pirten:get-model-status',
   PIRTEN_GET_QUALITY_DETAILS: 'pirten:get-quality-details',
   PIRTEN_RESCUE_SESSION: 'pirten:rescue-session',
-  PIRTEN_GET_SANDBOX_STATUS: 'pirten:sandbox-status',
 
   SUPERVISOR_CREATE: 'supervisor:create',
   SUPERVISOR_UPDATE: 'supervisor:update',

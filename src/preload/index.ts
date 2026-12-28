@@ -40,7 +40,6 @@ import type {
   PirtenModelStatusSnapshot,
   PirtenPublicSettings,
   PirtenQualityDetails,
-  PirtenSandboxStatus,
   PirtenSyncResult,
   PlanRunInput,
   RescueSessionResult,
@@ -79,7 +78,6 @@ export interface PirtenApi {
   openGithubBind(): Promise<{ ok: boolean; error?: string }>
   getPirtenModelStatus(): Promise<PirtenModelStatusSnapshot>
   getPirtenQualityDetails(accountId: string): Promise<PirtenQualityDetails>
-  getPirtenSandboxStatus(accountId: string): Promise<{ ok: boolean; status?: PirtenSandboxStatus; error?: string }>
   rescuePirtenSession(input: {
     accountId: string
     taskId?: string
@@ -185,8 +183,6 @@ const api: PirtenApi = {
   getPirtenModelStatus: () => ipcRenderer.invoke(IPC.PIRTEN_GET_MODEL_STATUS),
   getPirtenQualityDetails: (accountId) =>
     ipcRenderer.invoke(IPC.PIRTEN_GET_QUALITY_DETAILS, accountId),
-  getPirtenSandboxStatus: (accountId) =>
-    ipcRenderer.invoke(IPC.PIRTEN_GET_SANDBOX_STATUS, accountId),
   rescuePirtenSession: (input) => ipcRenderer.invoke(IPC.PIRTEN_RESCUE_SESSION, input),
 
   createSupervisor: (input) => ipcRenderer.invoke(IPC.SUPERVISOR_CREATE, input),

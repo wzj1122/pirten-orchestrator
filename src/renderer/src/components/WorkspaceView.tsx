@@ -535,6 +535,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [queuedByConv, setQueuedByConv] = useState<
     Record<string, Array<{ id: string; text: string; filePaths: string[] }>>
   >({})
+  const [queuePausedByConv, setQueuePausedByConv] = useState<Record<string, boolean>>({})
   const [plusOpen, setPlusOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -840,6 +841,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   }, [activeConvId, dshState.runningConversationIds, messages])
 
   const activeQueue = activeConvId ? queuedByConv[activeConvId] ?? [] : []
+  const activeQueuePaused = activeConvId ? Boolean(queuePausedByConv[activeConvId]) : false
   const composerEmpty = composerText.trim().length === 0 && attachments.length === 0
 
   const handleSend = async (overrideText?: string, overrideFilePaths?: string[]) => {
@@ -878,6 +880,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       if (overrideText === undefined) {
         setComposerText('')
         setAttachments([])
+        setQueuePausedByConv((prev) => (prev[convId!] ? { ...prev, [convId!]: false } : prev))
       }
       setMessages((prev) => [...prev, res.userMessage])
       await refreshConversations()
@@ -894,6 +897,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const handleAbort = async () => {
     if (!activeConvId || aborting) return
     setAborting(true)
+    if ((queuedByConv[activeConvId]?.length ?? 0) > 0) {
+      setQueuePausedByConv((prev) => ({ ...prev, [activeConvId]: true }))
+    }
     try {
       const res = await window.pirtenApi.dshAbort(activeConvId)
       if (!res.ok && res.error) {
@@ -910,7 +916,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
   // Automatically flush queued user messages when current conversation returns idle
   useEffect(() => {
-    if (!activeConvId || isConvRunning || sending || aborting) return
+    if (!activeConvId || isConvRunning || sending || aborting || activeQueuePaused) return
     const queue = queuedByConv[activeConvId]
     if (!queue || queue.length === 0) return
     const [nextItem, ...rest] = queue
@@ -919,7 +925,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       [activeConvId]: rest
     }))
     void handleSend(nextItem.text, nextItem.filePaths)
-  }, [activeConvId, isConvRunning, sending, aborting, queuedByConv])
+  }, [activeConvId, isConvRunning, sending, aborting, activeQueuePaused, queuedByConv])
 
   const handlePickFiles = async () => {
     setPlusOpen(false)
@@ -1473,8 +1479,22 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   gap: 4
                 }}
               >
-                <div style={{ fontSize: 11, color: '#a5b4fc', fontWeight: 500 }}>
-                  待发送队列（{activeQueue.length}）· 当前轮次结束后自动发送
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ fontSize: 11, color: '#a5b4fc', fontWeight: 500 }}>
+                    {activeQueuePaused
+                      ? `待发送队列已暂停（${activeQueue.length}）`
+                      : `待发送队列（${activeQueue.length}）· 当前轮次结束后自动发送`}
+                  </div>
+                  {activeQueuePaused && (
+                    <Button
+                      size="small"
+                      type="link"
+                      style={{ height: 20, paddingInline: 4, fontSize: 11 }}
+                      onClick={() => setQueuePausedByConv((prev) => ({ ...prev, [activeConvId]: false }))}
+                    >
+                      继续发送
+                    </Button>
+                  )}
                 </div>
                 {activeQueue.map((item) => (
                   <div

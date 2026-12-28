@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Button, Checkbox, Modal, Radio, Space, message, notification } from 'antd'
-import { Bot, Cpu, KeyRound, MessageSquare, Settings, ShieldAlert, ShieldCheck, TerminalSquare } from 'lucide-react'
+import { Bot, Cpu, KeyRound, MessageSquare, Settings, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { PIRTEN_HARD_MAX_INPUT_TOKENS, PIRTEN_HARD_MAX_TURNS } from '@shared/pirten-rules'
 import type {
   AppSnapshot,
@@ -14,7 +14,6 @@ import type {
   SessionEvent
 } from '@shared/types'
 import { AccountsView } from './components/AccountsView'
-import { CloudSandboxView } from './components/CloudSandboxView'
 import { ModelsView } from './components/ModelsView'
 import { OnboardingWizard } from './components/OnboardingWizard'
 import { QualityView } from './components/QualityView'
@@ -23,7 +22,7 @@ import { SupervisorView } from './components/SupervisorView'
 import { TitleBar } from './components/TitleBar'
 import { WorkspaceView } from './components/WorkspaceView'
 
-type NavTab = 'workspace' | 'models' | 'quality' | 'accounts' | 'sandbox' | 'supervisor' | 'settings'
+type NavTab = 'workspace' | 'models' | 'quality' | 'accounts' | 'supervisor' | 'settings'
 
 export default function App() {
   const [tab, setTab] = useState<NavTab>('workspace')
@@ -240,13 +239,6 @@ export default function App() {
           </button>
           <button
             type="button"
-            className={`nav-item ${tab === 'sandbox' ? 'active' : ''}`}
-            onClick={() => setTab('sandbox')}
-          >
-            <TerminalSquare size={16} /> 云端沙箱
-          </button>
-          <button
-            type="button"
             className={`nav-item ${tab === 'supervisor' ? 'active' : ''}`}
             onClick={() => setTab('supervisor')}
           >
@@ -317,8 +309,6 @@ export default function App() {
               autoRefreshSec={snapshot.settings.accountSyncIntervalSec ?? 60}
               routeWorkersViaMagpie={Boolean(snapshot.settings.routeWorkersViaMagpie)}
             />
-          ) : tab === 'sandbox' ? (
-            <CloudSandboxView accounts={snapshot.accounts} />
           ) : tab === 'supervisor' ? (
             <SupervisorView
               profiles={snapshot.supervisorProfiles}

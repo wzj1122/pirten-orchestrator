@@ -66,7 +66,6 @@ import {
   fetchPirtenModelStatus,
   fetchPirtenPublicSettings,
   fetchPirtenQualityDetails,
-  fetchPirtenSandboxStatus,
   refreshPirtenToken,
   sendPirtenVerifyCode
 } from '../pirten/pirten-client'
@@ -184,46 +183,6 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   })
   ipcMain.handle(IPC.PIRTEN_OPEN_GITHUB_BIND, () => openGithubBindPopup())
   ipcMain.handle(IPC.PIRTEN_GET_MODEL_STATUS, () => fetchPirtenModelStatus())
-  ipcMain.handle(IPC.PIRTEN_GET_SANDBOX_STATUS, async (_evt, accountId: string) => {
-    const acc = repos.getAccountWithSecret(accountId)
-    if (!acc) return { ok: false, error: '账号不存在。' }
-    if (!acc.authToken) return { ok: false, error: '该账号尚未绑定网页登录会话，请先到「多账号池」登录并同步。' }
-    let authToken = acc.authToken
-    if (acc.tokenExpiresAt && acc.tokenExpiresAt - Date.now() < 120_000 && acc.refreshToken) {
-      try {
-        const refreshed = await refreshPirtenToken(acc.refreshToken)
-        authToken = refreshed.accessToken
-        repos.setAccountAuthTokens(acc.id, {
-          authToken: refreshed.accessToken,
-          refreshToken: refreshed.refreshToken ?? acc.refreshToken,
-          tokenExpiresAt: refreshed.expiresAt
-        })
-      } catch {
-        // Keep existing token and let the API call surface auth failure if truly expired
-      }
-    }
-    try {
-      const status = await fetchPirtenSandboxStatus(authToken)
-      return { ok: true, status }
-    } catch (err) {
-      if (err instanceof PirtenAuthExpiredError && acc.refreshToken) {
-        try {
-          const refreshed = await refreshPirtenToken(acc.refreshToken)
-          authToken = refreshed.accessToken
-          repos.setAccountAuthTokens(acc.id, {
-            authToken: refreshed.accessToken,
-            refreshToken: refreshed.refreshToken ?? acc.refreshToken,
-            tokenExpiresAt: refreshed.expiresAt
-          })
-          const status = await fetchPirtenSandboxStatus(authToken)
-          return { ok: true, status }
-        } catch (refreshErr) {
-          return { ok: false, error: refreshErr instanceof Error ? refreshErr.message : String(refreshErr) }
-        }
-      }
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
-    }
-  })
   ipcMain.handle(IPC.PIRTEN_GET_QUALITY_DETAILS, async (_evt, accountId: string) => {
     const acc = repos.getAccountWithSecret(accountId)
     if (!acc) throw new Error('账号不存在。')
