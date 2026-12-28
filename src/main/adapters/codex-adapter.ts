@@ -219,6 +219,14 @@ export function parseCodexJsonLine(line: string): NormalizedCliEvent | null {
       itemType === 'tool_call' ||
       itemType === 'file_change'
     ) {
+      if (itemType === 'tool_call') {
+        const hasDetails = Boolean(
+          item.command || item.arguments !== undefined || item.output !== undefined || item.aggregated_output !== undefined
+        )
+        if (!hasDetails) {
+          return null
+        }
+      }
       const changePath =
         Array.isArray(item.changes) && item.changes[0] && typeof item.changes[0] === 'object'
           ? String((item.changes[0] as Record<string, unknown>).path ?? '')
@@ -343,7 +351,7 @@ export function readCodexRolloutMetrics(
   let firstTsMs: number | null = null
   let callGenStartMs: number | null = null
   const outSamples: Array<{ tsMs: number; totalOut: number }> = []
-  const callSpeeds: number[] = []
+  const callSamples: Array<{ out: number; genSec: number }> = []
 
   try {
     const content = fs.readFileSync(rolloutPath, 'utf8')
@@ -369,10 +377,45 @@ export function readCodexRolloutMetrics(
 
       if (type === 'token_usage_record') {
         apiCalls++
+        const usage = (
+          payload.usage && typeof payload.usage === 'object' ? payload.usage : {}
+        ) as Record<string, unknown>
+        const threadUsage = (
+          payload.thread_token_usage && typeof payload.thread_token_usage === 'object'
+            ? payload.thread_token_usage
+            : payload.turn_token_usage && typeof payload.turn_token_usage === 'object'
+              ? payload.turn_token_usage
+              : {}
+        ) as Record<string, unknown>
+        if (Number(usage.input_tokens ?? 0) > 0) {
+          latestContextInputTokens = Number(usage.input_tokens)
+        }
+        if (Number(usage.cached_input_tokens ?? 0) >= 0 && usage.cached_input_tokens !== undefined) {
+          latestCachedInputTokens = Number(usage.cached_input_tokens)
+        }
+        const curTotalOut = Number(threadUsage.output_tokens ?? 0)
+        if (curTotalOut > 0) {
+          totalOutputTokens = curTotalOut
+          if (tsMs !== null) {
+            const prev = outSamples[outSamples.length - 1]
+            if (!prev || curTotalOut > prev.totalOut) {
+              outSamples.push({ tsMs, totalOut: curTotalOut })
+            }
+          }
+        }
+        const lastOut = Number(usage.output_tokens ?? 0)
+        if (lastOut > 0 && tsMs !== null && callGenStartMs !== null) {
+          const genSec = (tsMs - callGenStartMs) / 1000
+          if (genSec >= 0.25) {
+            callSamples.push({ out: lastOut, genSec })
+          }
+        }
+        callGenStartMs = null
       } else if (
         type === 'response_item' &&
         (payloadType === 'reasoning' ||
           payloadType === 'function_call' ||
+          payloadType === 'custom_tool_call' ||
           (payloadType === 'message' && payload.role === 'assistant'))
       ) {
         // Track start of model generation for the current API call (excludes TTFT / tool execution time)
@@ -402,11 +445,11 @@ export function readCodexRolloutMetrics(
         const lastOut = Number(lastUsage.output_tokens ?? 0)
         if (lastOut > 0 && tsMs !== null && callGenStartMs !== null) {
           const genSec = (tsMs - callGenStartMs) / 1000
-          if (genSec >= 0.15) {
-            callSpeeds.push(lastOut / genSec)
+          if (genSec >= 0.25) {
+            callSamples.push({ out: lastOut, genSec })
           }
+          callGenStartMs = null
         }
-        callGenStartMs = null
 
         const curTotalOut = Number(totalUsage.output_tokens ?? 0)
         if (curTotalOut > 0) {
@@ -430,14 +473,25 @@ export function readCodexRolloutMetrics(
   }
 
   let outputTokensPerSec = 0
-  if (callSpeeds.length > 0) {
-    // Use latest 2 calls weighted toward the newest to reflect real generation speed (like Magpie)
-    const latest = callSpeeds[callSpeeds.length - 1]
-    if (callSpeeds.length >= 2) {
-      const prev = callSpeeds[callSpeeds.length - 2]
-      outputTokensPerSec = Math.round((latest * 0.7 + prev * 0.3) * 10) / 10
+  const longSamples = callSamples.filter((s) => s.genSec >= 1.0 && s.out >= 20)
+  if (longSamples.length > 0) {
+    const recent = longSamples.slice(-3)
+    const sumOut = recent.reduce((acc, s) => acc + s.out, 0)
+    const sumSec = recent.reduce((acc, s) => acc + s.genSec, 0)
+    const recentAvg = sumSec > 0 ? sumOut / sumSec : 0
+    const newest = callSamples[callSamples.length - 1]
+    if (newest && newest.genSec >= 1.0 && newest.out >= 20) {
+      const latestRate = newest.out / newest.genSec
+      outputTokensPerSec = Math.round((latestRate * 0.6 + recentAvg * 0.4) * 10) / 10
     } else {
-      outputTokensPerSec = Math.round(latest * 10) / 10
+      outputTokensPerSec = Math.round(recentAvg * 10) / 10
+    }
+  } else if (callSamples.length > 0) {
+    const recent = callSamples.slice(-3)
+    const sumOut = recent.reduce((acc, s) => acc + s.out, 0)
+    const sumSec = recent.reduce((acc, s) => acc + s.genSec, 0)
+    if (sumSec > 0) {
+      outputTokensPerSec = Math.round((sumOut / sumSec) * 10) / 10
     }
   } else if (outSamples.length >= 2) {
     const last = outSamples[outSamples.length - 1]

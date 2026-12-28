@@ -225,7 +225,7 @@ export class AppDatabase {
 
     ensureColumns('tasks', [
       ['model', 'TEXT'],
-      ['reasoning_effort', "TEXT NOT NULL DEFAULT 'high'"]
+      ['reasoning_effort', "TEXT NOT NULL DEFAULT 'medium'"]
     ])
     ensureColumns('sessions', [
       ['tokens_per_sec', 'REAL NOT NULL DEFAULT 0']

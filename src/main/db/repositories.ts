@@ -936,7 +936,7 @@ export class Repositories {
     }
   }
 
-  listSessionEvents(sessionId: string, limit = 400): SessionEvent[] {
+  listSessionEvents(sessionId: string, limit = 5000): SessionEvent[] {
     const rows = this.queryAll<Record<string, SqlValue>>(
       'SELECT * FROM session_events WHERE session_id = ? ORDER BY timestamp ASC LIMIT ?',
       [sessionId, limit]

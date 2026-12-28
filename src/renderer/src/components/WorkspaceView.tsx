@@ -306,6 +306,20 @@ function extractWorkerToolDetail(event: SessionEvent): string | undefined {
               : JSON.stringify(item.arguments, null, 2)
           if (argStr) parts.push(argStr)
         }
+        if (Array.isArray(item.changes) && item.changes.length > 0) {
+          const lines = item.changes
+            .map((c) => {
+              if (!c || typeof c !== 'object') return null
+              const rec = c as Record<string, unknown>
+              const kind = typeof rec.kind === 'string' && rec.kind.trim() ? rec.kind.trim() : 'update'
+              const p = typeof rec.path === 'string' ? rec.path.trim() : ''
+              return p ? `- [${kind}] ${p}` : null
+            })
+            .filter((v): v is string => Boolean(v))
+          if (lines.length > 0) {
+            parts.push(`变更文件:\n${lines.join('\n')}`)
+          }
+        }
         if (typeof item.aggregated_output === 'string' && item.aggregated_output.trim()) {
           parts.push(`→ ${item.aggregated_output.trim()}`)
         } else if (typeof item.output === 'string' && item.output.trim()) {
@@ -401,6 +415,21 @@ function cleanToolLabel(summary: string): string {
     .trim()
 }
 
+function isBareToolCallWrapper(e: SessionEvent): boolean {
+  if (!e.rawJson) return false
+  try {
+    const parsed = JSON.parse(e.rawJson) as Record<string, unknown>
+    const item =
+      parsed.item && typeof parsed.item === 'object'
+        ? (parsed.item as Record<string, unknown>)
+        : null
+    if (item?.type !== 'tool_call') return false
+    return !item.command && item.arguments === undefined && item.output === undefined && item.aggregated_output === undefined
+  } catch {
+    return false
+  }
+}
+
 function buildTimelineBlocks(events: SessionEvent[]): TimelineBlock[] {
   const blocks: TimelineBlock[] = []
   let activeGroup: { id: string; type: 'tool_group'; items: TimelineToolItem[]; running: boolean } | null = null
@@ -416,6 +445,7 @@ function buildTimelineBlocks(events: SessionEvent[]): TimelineBlock[] {
   for (const e of events) {
     if (e.kind === 'token_usage') continue
     if (e.kind === 'tool_start' || e.kind === 'tool_end') {
+      if (isBareToolCallWrapper(e)) continue
       const label = extractReadableToolLabel(e, cleanToolLabel(e.summary))
       if (!label) continue
       if (!activeGroup) {
@@ -525,6 +555,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [expandedWorkerThinking, setExpandedWorkerThinking] = useState<Set<string>>(() => new Set())
   const [expandedSystemNotices, setExpandedSystemNotices] = useState<Set<string>>(() => new Set())
   const eventsEndRef = useRef<HTMLDivElement | null>(null)
+  const inspectScrollPendingRef = useRef(false)
 
   const markdownComponents = useMemo(
     () => ({
@@ -713,21 +744,29 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   // Subscribe to live session events when inspecting a worker
   useEffect(() => {
     if (!inspectTaskId) return
+    inspectScrollPendingRef.current = true
     const off = window.pirtenApi.onSessionEvent((evt) => {
       if (evt.taskId !== inspectTaskId) return
       setInspectEvents((prev) => {
         if (prev.some((p) => p.id === evt.id)) return prev
-        return [...prev, evt].slice(-200)
+        return [...prev, evt]
       })
     })
     return () => off()
   }, [inspectTaskId])
 
   useEffect(() => {
-    if (inspectTaskId && eventsEndRef.current) {
-      eventsEndRef.current.scrollIntoView({ behavior: 'smooth' })
+    if (!inspectTaskId || (inspectViewMode !== 'timeline' && inspectViewMode !== 'raw')) return
+    const endEl = eventsEndRef.current
+    if (!endEl) return
+    const container = endEl.parentElement
+    if (!container) return
+    const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 120
+    if (inspectScrollPendingRef.current || nearBottom) {
+      inspectScrollPendingRef.current = false
+      endEl.scrollIntoView({ behavior: nearBottom ? 'smooth' : 'auto' })
     }
-  }, [inspectEvents.length, inspectTaskId])
+  }, [inspectEvents.length, inspectTaskId, inspectViewMode])
 
   const activeConv = useMemo(
     () => conversations.find((c) => c.id === activeConvId) ?? null,
@@ -862,7 +901,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     setExpandedPrompts(new Set())
     if (task.currentSessionId) {
       const evts = await window.pirtenApi.getSessionEvents(task.currentSessionId).catch(() => [])
-      setInspectEvents(evts.slice(-200))
+      setInspectEvents(evts)
     }
     if (task.worktreePath && task.branchName) {
       void refreshInspectDiff(task)
@@ -1746,7 +1785,13 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               block
               size="small"
               value={inspectViewMode}
-              onChange={(val) => setInspectViewMode(val as 'timeline' | 'diff' | 'raw')}
+              onChange={(val) => {
+                const mode = val as 'timeline' | 'diff' | 'raw'
+                setInspectViewMode(mode)
+                if (mode === 'diff' && inspectTask?.worktreePath && inspectTask?.branchName) {
+                  void refreshInspectDiff(inspectTask)
+                }
+              }}
               options={[
                 { value: 'timeline', label: '对话进度' },
                 { value: 'diff', label: `Git 改动${inspectDiff?.hasChanges ? ' •' : ''}` },
