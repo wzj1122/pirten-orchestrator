@@ -1,0 +1,26 @@
+# deps / build output
+node_modules/
+out/
+dist/
+release/
+*.tsbuildinfo
+# secrets & local data
+.env
+.env.*
+*.sqlite
+*.sqlite.tmp
+*.pem
+*.key
+*.log
+.DS_Store
+Thumbs.db
+# withheld proprietary code
+src/main/orchestrator/
+src/main/supervisor/
+src/main/pirten/
+src/main/dsh/
+src/main/mcp/
+src/shared/pirten-rules.ts
+# internal docs / tests of withheld code
+MAINTENANCE.md
+tests/

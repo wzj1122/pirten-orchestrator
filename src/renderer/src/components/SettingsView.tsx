@@ -1,0 +1,418 @@
+import React, { useEffect, useState } from 'react'
+import { Button, Input, InputNumber, Select, Space, Switch, Tag, message } from 'antd'
+import { Compass, Gauge, RefreshCw } from 'lucide-react'
+import type {
+  AppSettings,
+  CliType,
+  CliUpdateInfo,
+  EnvironmentCheckResult,
+  InstallOptions,
+  InstallTarget,
+  MirrorSpeedTestResult,
+  RegistryMode
+} from '@shared/types'
+
+interface SettingsViewProps {
+  settings: AppSettings
+  envCheck: EnvironmentCheckResult | null
+  installLogs: string
+  installingCli: InstallTarget | null
+  onRefreshEnv: () => void
+  onInstallCli: (target: InstallTarget, options?: InstallOptions) => void
+  onClearLogs: () => void
+  onOpenOnboarding?: () => void
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  envCheck,
+  installLogs,
+  installingCli,
+  onRefreshEnv,
+  onInstallCli,
+  onClearLogs,
+  onOpenOnboarding
+}) => {
+  const [updating, setUpdating] = useState(false)
+  const [mirrorResult, setMirrorResult] = useState<MirrorSpeedTestResult | null>(null)
+  const [testingMirrors, setTestingMirrors] = useState(false)
+  const [registryChoice, setRegistryChoice] = useState<string>('auto')
+  const [updateInfo, setUpdateInfo] = useState<Partial<Record<InstallTarget, CliUpdateInfo>>>({})
+  const [checkingUpdates, setCheckingUpdates] = useState(false)
+
+  const runMirrorTest = () => {
+    setTestingMirrors(true)
+    void window.pirtenApi
+      .testMirrors()
+      .then((res) => setMirrorResult(res))
+      .catch(() => {})
+      .finally(() => setTestingMirrors(false))
+  }
+
+  const runUpdateCheck = (registryUrl?: string) => {
+    setCheckingUpdates(true)
+    void window.pirtenApi
+      .checkCliUpdates(registryUrl)
+      .then((res) => setUpdateInfo(res))
+      .catch(() => {})
+      .finally(() => setCheckingUpdates(false))
+  }
+
+  useEffect(() => {
+    runMirrorTest()
+  }, [])
+
+  useEffect(() => {
+    if (!envCheck) return
+    const reg = registryChoice !== 'auto' && registryChoice !== 'system' ? registryChoice : undefined
+    runUpdateCheck(reg)
+  }, [envCheck?.dsh.version, envCheck?.adapters.map((a) => a.version).join('|')])
+
+  const getInstallOptions = (): InstallOptions => {
+    const mode: RegistryMode =
+      registryChoice === 'auto' ? 'auto' : registryChoice === 'system' ? 'system' : 'custom'
+    return {
+      registryMode: mode,
+      registryUrl: mode === 'custom' ? registryChoice : undefined,
+      nodeMirrorUrl: mirrorResult?.recommendedNodeMirror ?? undefined
+    }
+  }
+
+  const update = async (patch: Partial<AppSettings>) => {
+    setUpdating(true)
+    try {
+      await window.pirtenApi.updateSettings(patch)
+      onRefreshEnv()
+      message.success('设置已保存。')
+    } finally {
+      setUpdating(false)
+    }
+  }
+
+  return (
+    <div className="page-scroll">
+      <div className="page-head">
+        <div>
+          <h1>环境与设置</h1>
+          <p>自动检测与一键安装 DSH（必装）及 Codex CLI / Claude Code / OpenCode，配置交接与隔离护栏</p>
+        </div>
+        <Space size="small">
+          {onOpenOnboarding && (
+            <Button icon={<Compass size={14} />} onClick={onOpenOnboarding}>
+              重新运行新手引导
+            </Button>
+          )}
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={checkingUpdates}
+            onClick={() => {
+              onRefreshEnv()
+              runUpdateCheck(
+                registryChoice !== 'auto' && registryChoice !== 'system' ? registryChoice : undefined
+              )
+            }}
+          >
+            检测环境与更新
+          </Button>
+        </Space>
+      </div>
+
+      <div className="panel-surface" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <strong style={{ fontSize: 14 }}>核心组件与编程 CLI（{envCheck?.platform ?? '...'}）</strong>
+          <Space size={6} wrap>
+            <Tag color={envCheck?.node.available ? (envCheck.node.meetsDshRequirement ? 'green' : 'orange') : 'red'} style={{ margin: 0 }}>
+              Node {envCheck?.node.available ? envCheck.node.version : '未安装'}
+            </Tag>
+            <Tag color={envCheck?.npm.available ? 'green' : 'red'} style={{ margin: 0 }}>
+              npm {envCheck?.npm.available ? envCheck.npm.version : '未安装'}
+            </Tag>
+            <Tag color={envCheck?.git.available ? 'green' : 'red'} style={{ margin: 0 }}>
+              Git {envCheck?.git.available ? envCheck.git.version : '未安装'}
+            </Tag>
+            <Tag color={envCheck?.bwrap.available ? 'green' : 'default'} style={{ margin: 0 }}>
+              bwrap {envCheck?.bwrap.available ? '可用' : '不可用'}
+            </Tag>
+          </Space>
+        </div>
+
+        <div className="runtime-strip" style={{ padding: '9px 12px' }}>
+          <Space size={8} wrap>
+            <Gauge size={14} color="#818cf8" />
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>安装源：</span>
+            <Select
+              size="small"
+              style={{ minWidth: 280 }}
+              value={registryChoice}
+              onChange={setRegistryChoice}
+              options={[
+                { value: 'auto', label: '自动测速优选（失败自动切换备用源）' },
+                ...(mirrorResult?.npmRegistries ?? []).map((m) => ({
+                  value: m.url,
+                  label: `${m.name} · ${m.ok ? `${m.latencyMs}ms` : '不可达'}`
+                })),
+                { value: 'system', label: '本机默认 npm 源' }
+              ]}
+            />
+          </Space>
+          <Button
+            size="small"
+            icon={<RefreshCw size={12} />}
+            loading={testingMirrors}
+            onClick={runMirrorTest}
+          >
+            {testingMirrors ? '测速中…' : '镜像测速'}
+          </Button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12 }}>
+          {/* Mandatory DSH Card */}
+          {(() => {
+            const dshInfo = updateInfo.dsh
+            const dshAvailable = Boolean(envCheck?.dsh.available)
+            const dshHasUpdate = Boolean(dshInfo?.hasUpdate)
+            return (
+              <div className="cli-card required">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <Space size={6} style={{ minWidth: 0 }}>
+                    <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap' }}>DSH</strong>
+                    <Tag color="purple" style={{ margin: 0, flexShrink: 0 }}>必装</Tag>
+                  </Space>
+                  <Tag color={dshAvailable ? (dshHasUpdate ? 'processing' : 'green') : 'orange'} style={{ margin: 0, flexShrink: 0 }}>
+                    {dshAvailable ? (dshHasUpdate ? '有更新' : '已安装') : '未检测到'}
+                  </Tag>
+                </div>
+                <div className="tabular" style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  版本：{envCheck?.dsh.version ?? '—'}
+                </div>
+                <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', wordBreak: 'break-all', minHeight: 30 }}>
+                  {envCheck?.dsh.path ?? '未找到 dsh 可执行文件'}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 'auto', minHeight: 24, display: 'flex', alignItems: 'center' }}>
+                  独立隔离于软件目录，不触碰日常 ~/.dsh
+                </div>
+                <Button
+                  size="small"
+                  type={!dshAvailable || dshHasUpdate ? 'primary' : 'default'}
+                  ghost={dshAvailable && dshHasUpdate}
+                  disabled={dshAvailable && !dshHasUpdate}
+                  loading={installingCli === 'dsh'}
+                  onClick={() => onInstallCli('dsh', getInstallOptions())}
+                >
+                  {!dshAvailable
+                    ? `一键安装 (${envCheck?.dsh.installPackage ?? '@deepseek-ai/dsh'})`
+                    : dshHasUpdate
+                      ? `更新至 v${dshInfo?.latestVersion}`
+                      : checkingUpdates
+                        ? '检查更新中…'
+                        : '已是最新'}
+                </Button>
+              </div>
+            )
+          })()}
+
+          {(['codex', 'claude-code', 'opencode', 'gemini-cli'] as CliType[]).map((cliType) => {
+            const info = envCheck?.adapters.find((a) => a.type === cliType)
+            const upd = updateInfo[cliType]
+            const hasUpdate = Boolean(upd?.hasUpdate)
+            const key =
+              cliType === 'codex'
+                ? 'codexBinaryPath'
+                : cliType === 'claude-code'
+                  ? 'claudeBinaryPath'
+                  : cliType === 'gemini-cli'
+                    ? 'geminiBinaryPath'
+                    : 'opencodeBinaryPath'
+            const isDefault = settings.defaultCliType === cliType
+            const currentVal = settings[key] ?? (cliType === 'gemini-cli' ? 'gemini' : '')
+            const shortTitle =
+              cliType === 'codex'
+                ? 'Codex CLI'
+                : cliType === 'claude-code'
+                  ? 'Claude Code'
+                  : cliType === 'gemini-cli'
+                    ? 'Gemini CLI'
+                    : 'OpenCode'
+            return (
+              <div key={cliType} className="cli-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <Space size={6} style={{ minWidth: 0 }}>
+                    <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap' }}>{shortTitle}</strong>
+                    {isDefault && <Tag color="blue" style={{ margin: 0, flexShrink: 0 }}>默认</Tag>}
+                  </Space>
+                  <Tag color={info?.available ? (hasUpdate ? 'processing' : 'green') : 'orange'} style={{ margin: 0, flexShrink: 0 }}>
+                    {info?.available ? (hasUpdate ? '有更新' : '已安装') : '未检测到'}
+                  </Tag>
+                </div>
+                <div className="tabular" style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  版本：{info?.version ?? '—'}
+                </div>
+                <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', wordBreak: 'break-all', minHeight: 30 }}>
+                  {info?.path ?? '未找到路径'}
+                </div>
+                <Input
+                  size="small"
+                  defaultValue={currentVal}
+                  placeholder="自定义可执行文件路径"
+                  style={{ marginTop: 'auto' }}
+                  onBlur={(e) => {
+                    if (e.target.value !== currentVal) {
+                      void update({ [key]: e.target.value })
+                    }
+                  }}
+                />
+                <Button
+                  size="small"
+                  type={!info?.available || hasUpdate ? 'primary' : 'default'}
+                  ghost={Boolean(info?.available) && hasUpdate}
+                  disabled={Boolean(info?.available) && !hasUpdate}
+                  loading={installingCli === cliType}
+                  onClick={() => onInstallCli(cliType, getInstallOptions())}
+                >
+                  {!info?.available
+                    ? `一键安装 (${info?.installPackage ?? ''})`
+                    : hasUpdate
+                      ? `更新至 v${upd?.latestVersion}`
+                      : checkingUpdates
+                        ? '检查更新中…'
+                        : '已是最新'}
+                </Button>
+              </div>
+            )
+          })}
+        </div>
+
+        {installLogs && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>安装日志</span>
+              <Button size="small" onClick={onClearLogs}>清空</Button>
+            </div>
+            <pre className="diff-box" style={{ maxHeight: 180 }}>{installLogs}</pre>
+          </div>
+        )}
+      </div>
+
+      <div className="panel-surface" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <strong style={{ fontSize: 14 }}>运行与交接护栏</strong>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+          <div>
+            <div className="field-label">交接轮数阈值</div>
+            <InputNumber
+              style={{ width: '100%' }}
+              min={15}
+              max={95}
+              value={settings.handoffTurnThreshold}
+              onChange={(v) => {
+                if (typeof v === 'number') void update({ handoffTurnThreshold: v })
+              }}
+            />
+          </div>
+          <div>
+            <div className="field-label">交接 Token 阈值</div>
+            <InputNumber
+              style={{ width: '100%' }}
+              min={50000}
+              max={240000}
+              step={5000}
+              value={settings.handoffTokenThreshold}
+              onChange={(v) => {
+                if (typeof v === 'number') void update({ handoffTokenThreshold: v })
+              }}
+            />
+          </div>
+          <div>
+            <div className="field-label">最少用户轮次</div>
+            <InputNumber
+              style={{ width: '100%' }}
+              min={1}
+              max={5}
+              value={settings.minUserTurns}
+              onChange={(v) => {
+                if (typeof v === 'number') void update({ minUserTurns: v })
+              }}
+            />
+          </div>
+          <div>
+            <div className="field-label">默认思考强度</div>
+            <Select
+              style={{ width: '100%' }}
+              value={settings.defaultReasoningEffort ?? 'high'}
+              onChange={(v) => void update({ defaultReasoningEffort: v })}
+              options={[
+                { value: 'low', label: 'low' },
+                { value: 'medium', label: 'medium' },
+                { value: 'high', label: 'high' },
+                { value: 'xhigh', label: 'xhigh' },
+                { value: 'persistent', label: 'persistent' }
+              ]}
+            />
+          </div>
+          <div>
+            <div className="field-label">关闭主窗口时</div>
+            <Select
+              style={{ width: '100%' }}
+              value={settings.closeBehavior ?? 'minimize-to-tray'}
+              onChange={(v) => void update({ closeBehavior: v })}
+              options={[
+                { value: 'minimize-to-tray', label: '隐藏到系统托盘（后台继续运行）' },
+                { value: 'quit', label: '直接彻底退出（停止所有子任务与 DSH）' }
+              ]}
+            />
+          </div>
+        </div>
+
+        <Space size="large" wrap style={{ paddingTop: 4 }}>
+          <Space>
+            <Switch
+              size="small"
+              loading={updating}
+              checked={settings.routeWorkersViaMagpie ?? false}
+              onChange={(checked) => {
+                void update({ routeWorkersViaMagpie: checked }).then(() => {
+                  if (checked) {
+                    void window.pirtenApi.syncAccountsToMagpie().then((res) => {
+                      if (res.synced.length > 0) {
+                        message.success(`已开启自动同步并同步 ${res.synced.length} 个编号供应商到 Magpie。`)
+                      }
+                    })
+                  }
+                })
+              }}
+            />
+            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              自动同步并经由 Magpie 编号供应商调用子 Agent（启动时自动同步）
+            </span>
+          </Space>
+          <Space>
+            <Switch
+              size="small"
+              loading={updating}
+              checked={settings.enableBwrapOnLinux}
+              onChange={(checked) => void update({ enableBwrapOnLinux: checked })}
+            />
+            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Linux 下启用 bwrap 沙箱隔离</span>
+          </Space>
+          <Space>
+            <Switch
+              size="small"
+              loading={updating}
+              checked={settings.autoApprovePlan}
+              onChange={(checked) => void update({ autoApprovePlan: checked })}
+            />
+            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>拆解后自动并发启动</span>
+          </Space>
+          <Space>
+            <Switch
+              size="small"
+              loading={updating}
+              checked={settings.autoMerge}
+              onChange={(checked) => void update({ autoMerge: checked })}
+            />
+            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>完成后自动合并分支</span>
+          </Space>
+        </Space>
+      </div>
+    </div>
+  )
+}

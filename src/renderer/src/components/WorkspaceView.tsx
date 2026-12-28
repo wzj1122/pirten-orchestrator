@@ -1,0 +1,1628 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import {
+  Button,
+  Drawer,
+  Empty,
+  Input,
+  Modal,
+  Popover,
+  Segmented,
+  Select,
+  Space,
+  Tag,
+  Tooltip,
+  message
+} from 'antd'
+import {
+  Activity,
+  AlertCircle,
+  Bell,
+  BellOff,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  FilePlus,
+  GitBranch,
+  GitMerge,
+  History,
+  ListChecks,
+  Loader2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
+  Paperclip,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Shield,
+  Sparkles,
+  Target,
+  Trash2,
+  Wrench,
+  X,
+  Zap
+} from 'lucide-react'
+import { MIN_SAFE_ASSISTANT_TURNS, MIN_USER_TURNS } from '@shared/pirten-rules'
+import type {
+  AccountRecord,
+  AppSettings,
+  DshConversation,
+  DshMessageItem,
+  DshPermissionPreset,
+  DshRuntimeState,
+  GitDiffResult,
+  OrchestrationRun,
+  SessionEvent,
+  SessionRecord,
+  SupervisorProfile,
+  TaskRecord,
+  WorkerSettledEvent
+} from '@shared/types'
+
+interface WorkspaceViewProps {
+  runs: OrchestrationRun[]
+  tasks: TaskRecord[]
+  sessions: SessionRecord[]
+  accounts: AccountRecord[]
+  supervisorProfiles: SupervisorProfile[]
+  settings: AppSettings
+  onRefresh: () => void
+  onOpenSettings: () => void
+  onOpenOnboarding?: () => void
+}
+
+const TASK_STATUS_META: Record<TaskRecord['status'], { label: string; color: string }> = {
+  queued: { label: '排队中', color: 'default' },
+  running: { label: '执行中', color: 'processing' },
+  handing_off: { label: '交接中', color: 'warning' },
+  verifying: { label: '验收中', color: 'cyan' },
+  ready_to_merge: { label: '待合并', color: 'success' },
+  merged: { label: '已合并', color: 'green' },
+  failed: { label: '失败', color: 'error' },
+  paused: { label: '已暂停', color: 'default' }
+}
+
+const DSH_STATUS_META: Record<DshRuntimeState['status'], { label: string; color: string }> = {
+  stopped: { label: '已停止', color: 'default' },
+  starting: { label: '启动中', color: 'processing' },
+  running: { label: '运行中', color: 'success' },
+  error: { label: '异常', color: 'error' },
+  not_installed: { label: '未安装 dsh', color: 'warning' }
+}
+
+const PERMISSION_OPTIONS: Array<{ value: DshPermissionPreset; label: string }> = [
+  { value: 'danger-full-access', label: '完全权限' },
+  { value: 'workspace-write', label: '工作区内修改' },
+  { value: 'read-only', label: '只读模式' }
+]
+
+const ARCHIVE_AGE_MS = 12 * 60 * 60 * 1000
+const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
+
+function stripSystemReminders(text: string): string {
+  return text.replace(SYSTEM_REMINDER_RE, '').trim()
+}
+
+interface SystemNoticeView {
+  kind: 'compact' | 'context'
+  label: string
+  body: string
+  isMarkdown: boolean
+}
+
+function classifySystemNotice(msg: DshMessageItem): SystemNoticeView | null {
+  const raw = (msg.content ?? '').trim()
+  const looksInjected =
+    msg.role === 'system' ||
+    raw.startsWith('<system-reminder>') ||
+    /<compacted-summary>/i.test(raw) ||
+    raw.startsWith('This is an automatically generated checkpoint')
+  if (!looksInjected) return null
+
+  if (raw.startsWith('This is an automatically generated checkpoint') || /<compacted-summary>/i.test(raw)) {
+    const match = raw.match(/<compacted-summary>([\s\S]*?)<\/compacted-summary>/i)
+    const body = (match ? match[1] : raw).trim()
+    return {
+      kind: 'compact',
+      label: '上下文已自动压缩（点击查看接手摘要）',
+      body,
+      isMarkdown: true
+    }
+  }
+
+  const cleaned = raw
+    .replace(/^\s*<system-reminder>\s*/i, '')
+    .replace(/\s*<\/system-reminder>\s*$/i, '')
+    .trim()
+
+  if (/workspace instructions|AGENTS\.md/i.test(cleaned)) {
+    return {
+      kind: 'context',
+      label: '已注入工作区规则（AGENTS.md）',
+      body: cleaned,
+      isMarkdown: false
+    }
+  }
+  if (/Current working directory:|describes your current session/i.test(cleaned)) {
+    return {
+      kind: 'context',
+      label: '已同步运行环境与权限上下文',
+      body: cleaned,
+      isMarkdown: false
+    }
+  }
+  if (/<available_skills>|following skills are available/i.test(cleaned)) {
+    return {
+      kind: 'context',
+      label: '已加载技能目录',
+      body: cleaned,
+      isMarkdown: false
+    }
+  }
+  if (/Time sampled while preparing/i.test(cleaned)) {
+    const tsMatch = cleaned.match(/(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/)
+    const label = tsMatch ? `时间上下文 · ${tsMatch[1]} ${tsMatch[2]}` : '时间上下文'
+    return {
+      kind: 'context',
+      label,
+      body: cleaned,
+      isMarkdown: false
+    }
+  }
+  return {
+    kind: 'context',
+    label: '系统上下文注入',
+    body: cleaned,
+    isMarkdown: false
+  }
+}
+
+function isActiveTask(task: TaskRecord, nowMs: number): boolean {
+  if (task.status === 'running' || task.status === 'handing_off' || task.status === 'verifying') {
+    return true
+  }
+  if (task.status === 'queued' || task.status === 'ready_to_merge') {
+    return nowMs - task.updatedAt <= ARCHIVE_AGE_MS
+  }
+  return false
+}
+
+function formatTokensCompact(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '0'
+  if (tokens < 1000) return String(Math.round(tokens))
+  if (tokens < 100_000) return `${(tokens / 1000).toFixed(1)}K`
+  return `${Math.round(tokens / 1000)}K`
+}
+
+function formatSpeed(tokensPerSec: number, isRunning: boolean): string {
+  if (Number.isFinite(tokensPerSec) && tokensPerSec > 0) {
+    return `${tokensPerSec.toFixed(1)} tok/s`
+  }
+  return isRunning ? '计算中…' : '—'
+}
+
+interface TimelineToolItem {
+  id: string
+  label: string
+  done: boolean
+}
+
+type TimelineBlock =
+  | { id: string; type: 'user'; text: string }
+  | { id: string; type: 'assistant'; text: string }
+  | { id: string; type: 'tool_group'; items: TimelineToolItem[]; running: boolean }
+  | { id: string; type: 'system'; text: string }
+  | { id: string; type: 'error'; text: string }
+
+function cleanToolLabel(summary: string): string {
+  return summary
+    .replace(/^Tool (?:started|finished):\s*/i, '')
+    .replace(/^\/bin\/(?:bash|sh)\s+-lc\s+/i, '')
+    .replace(/^['"](.*)['"]$/, '$1')
+    .trim()
+}
+
+function buildTimelineBlocks(events: SessionEvent[]): TimelineBlock[] {
+  const blocks: TimelineBlock[] = []
+  let activeGroup: { id: string; type: 'tool_group'; items: TimelineToolItem[]; running: boolean } | null = null
+
+  const flushGroup = () => {
+    if (activeGroup && activeGroup.items.length > 0) {
+      activeGroup.running = activeGroup.items.some((i) => !i.done)
+      blocks.push(activeGroup)
+    }
+    activeGroup = null
+  }
+
+  for (const e of events) {
+    if (e.kind === 'token_usage') continue
+    if (e.kind === 'tool_start' || e.kind === 'tool_end') {
+      const label = cleanToolLabel(e.summary)
+      if (!label || label === 'tool_call') continue
+      if (!activeGroup) {
+        activeGroup = { id: `tg_${e.id}`, type: 'tool_group', items: [], running: false }
+      }
+      if (e.kind === 'tool_start') {
+        activeGroup.items.push({ id: e.id, label, done: false })
+      } else {
+        const pendingIdx = activeGroup.items.findIndex((item) => !item.done && item.label === label)
+        if (pendingIdx >= 0) activeGroup.items[pendingIdx].done = true
+        else activeGroup.items.push({ id: e.id, label, done: true })
+      }
+      continue
+    }
+
+    flushGroup()
+    if (e.kind === 'user') {
+      blocks.push({ id: e.id, type: 'user', text: e.summary })
+    } else if (e.kind === 'assistant') {
+      const text = e.summary.trim()
+      if (!text) continue
+      const prev = blocks[blocks.length - 1]
+      if (prev && prev.type === 'assistant') prev.text = `${prev.text}\n${text}`
+      else blocks.push({ id: e.id, type: 'assistant', text })
+    } else if (e.kind === 'error') {
+      blocks.push({ id: e.id, type: 'error', text: e.summary })
+    } else if (e.kind === 'handoff' || e.kind === 'system') {
+      const text = e.summary.trim()
+      if (text) blocks.push({ id: e.id, type: 'system', text })
+    }
+  }
+  flushGroup()
+  return blocks
+}
+
+export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
+  tasks,
+  sessions,
+  accounts,
+  supervisorProfiles,
+  settings,
+  onRefresh,
+  onOpenOnboarding
+}) => {
+  const [dshState, setDshState] = useState<DshRuntimeState>({
+    status: 'stopped',
+    url: null,
+    dshHome: '',
+    dshBinary: null,
+    mcpPort: null,
+    error: null
+  })
+  const [drawerOpen, setDrawerOpen] = useState(true)
+  const [taskTab, setTaskTab] = useState<'active' | 'archived'>('active')
+  const [busyDsh, setBusyDsh] = useState(false)
+  const [autoWakeDsh, setAutoWakeDsh] = useState(true)
+  const autoWakeRef = useRef(true)
+  autoWakeRef.current = autoWakeDsh
+
+  // Native DSH SDK chat state
+  const [conversations, setConversations] = useState<DshConversation[]>([])
+  const [activeConvId, setActiveConvId] = useState<string | null>(null)
+  const activeConvIdRef = useRef<string | null>(null)
+  activeConvIdRef.current = activeConvId
+  const [messages, setMessages] = useState<DshMessageItem[]>([])
+  const [composerText, setComposerText] = useState('')
+  const [attachments, setAttachments] = useState<string[]>([])
+  const [sending, setSending] = useState(false)
+  const [plusOpen, setPlusOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<DshConversation[]>([])
+  const chatEndRef = useRef<HTMLDivElement | null>(null)
+  const pendingWakeEventsRef = useRef<WorkerSettledEvent[]>([])
+  const wakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Live worker inspection drawer
+  const [inspectTaskId, setInspectTaskId] = useState<string | null>(null)
+  const [inspectEvents, setInspectEvents] = useState<SessionEvent[]>([])
+  const [inspectDiff, setInspectDiff] = useState<GitDiffResult | null>(null)
+  const [followupText, setFollowupText] = useState('')
+  const [sendingFollowup, setSendingFollowup] = useState(false)
+  const [refreshingDiff, setRefreshingDiff] = useState(false)
+  const [inspectViewMode, setInspectViewMode] = useState<'timeline' | 'diff' | 'raw'>('timeline')
+  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(() => new Set())
+  const [expandedPrompts, setExpandedPrompts] = useState<Set<string>>(() => new Set())
+  const [expandedThinking, setExpandedThinking] = useState<Set<string>>(() => new Set())
+  const [expandedChatTools, setExpandedChatTools] = useState<Set<string>>(() => new Set())
+  const [expandedChatToolDetails, setExpandedChatToolDetails] = useState<Set<string>>(() => new Set())
+  const [expandedSystemNotices, setExpandedSystemNotices] = useState<Set<string>>(() => new Set())
+  const eventsEndRef = useRef<HTMLDivElement | null>(null)
+
+  const refreshConversations = async (selectFirstIfEmpty = false) => {
+    const list = await window.pirtenApi.dshListConversations().catch(() => [])
+    setConversations(list)
+    if (selectFirstIfEmpty && !activeConvIdRef.current && list.length > 0) {
+      setActiveConvId(list[0].id)
+    }
+  }
+
+  useEffect(() => {
+    void window.pirtenApi.dshGetStatus().then(setDshState).catch(() => {})
+    void refreshConversations(true)
+    const offStatus = window.pirtenApi.onDshStatus((next) => setDshState(next))
+    const offStream = window.pirtenApi.onDshStream((evt) => {
+      if (evt.conversationId !== activeConvIdRef.current) return
+      setMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === evt.messageId)
+        if (idx >= 0) {
+          const cur = prev[idx]
+          const next = { ...cur }
+          if (evt.kind === 'delta' && evt.text !== undefined) {
+            next.content = evt.text
+            next.status = 'streaming'
+          } else if (evt.kind === 'thinking' && evt.text !== undefined) {
+            next.thinking = evt.text
+            next.status = 'streaming'
+          } else if ((evt.kind === 'tool_start' || evt.kind === 'tool_end') && evt.tool) {
+            const tIdx = next.toolCalls.findIndex((t) => t.id === evt.tool!.id)
+            next.toolCalls =
+              tIdx >= 0
+                ? next.toolCalls.map((t, i) => (i === tIdx ? evt.tool! : t))
+                : [...next.toolCalls, evt.tool!]
+          } else if (evt.kind === 'done' || evt.kind === 'error') {
+            if (evt.text !== undefined) next.content = evt.text
+            next.status = evt.kind === 'error' ? 'error' : 'done'
+          }
+          return prev.map((m, i) => (i === idx ? next : m))
+        }
+        return [
+          ...prev,
+          {
+            id: evt.messageId,
+            conversationId: evt.conversationId,
+            role: 'assistant',
+            content: evt.kind === 'delta' || evt.kind === 'done' || evt.kind === 'error' ? evt.text ?? '' : '',
+            thinking: evt.kind === 'thinking' ? evt.text ?? '' : null,
+            toolCalls: evt.tool ? [evt.tool] : [],
+            status: evt.kind === 'done' ? 'done' : evt.kind === 'error' ? 'error' : 'streaming',
+            createdAt: Date.now()
+          }
+        ]
+      })
+    })
+    return () => {
+      offStatus()
+      offStream()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!activeConvId) {
+      setMessages([])
+      return
+    }
+    void window.pirtenApi.dshGetMessages(activeConvId).then(setMessages).catch(() => {})
+  }, [activeConvId])
+
+  const lastMsgContentLen = messages.length > 0 ? messages[messages.length - 1].content.length : 0
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages.length, lastMsgContentLen])
+
+  const visibleMessages = useMemo(() => {
+    return messages.map((m) => {
+      if (m.role !== 'user') return m
+      const notice = classifySystemNotice(m)
+      if (notice) return m
+      const stripped = stripSystemReminders(m.content)
+      return stripped !== m.content ? { ...m, content: stripped } : m
+    })
+  }, [messages])
+
+  // Layer 2 idle-DSH auto-wake via native JSON-RPC (no webview DOM hacking!)
+  useEffect(() => {
+    const flushWakeEvents = async () => {
+      wakeTimerRef.current = null
+      const batch = pendingWakeEventsRef.current.splice(0)
+      if (batch.length === 0 || !autoWakeRef.current) return
+      let targetConvId = activeConvIdRef.current
+      if (!targetConvId) {
+        const created = await window.pirtenApi.dshCreateConversation('子任务自动通知')
+        targetConvId = created.id
+        setActiveConvId(created.id)
+        void refreshConversations()
+      }
+      const lines = batch.map((evt) => {
+        const gateText = evt.qualityGateReady
+          ? '门禁已达'
+          : `门禁未达（用 ${evt.userTurns}/${MIN_USER_TURNS} · 助 ${evt.assistantAndToolTurns}/${MIN_SAFE_ASSISTANT_TURNS}）`
+        const errSuffix = evt.errorMessage ? `，错误：${evt.errorMessage.slice(0, 120)}` : ''
+        return `- ${evt.taskId}（${evt.title}）：状态 ${evt.status}，用户 ${evt.userTurns}/${MIN_USER_TURNS} · 助手 ${evt.assistantAndToolTurns}（${gateText}）${errSuffix}`
+      })
+      const prompt = `[Pirten 自动通知] 以下子任务已结束，请立即检查 Diff / 状态并处理：\n${lines.join('\n')}`
+      const res = await window.pirtenApi.dshSendQuery({ conversationId: targetConvId, text: prompt })
+      if (res.ok) {
+        setMessages((prev) => [...prev, res.userMessage])
+        message.info(`已自动唤醒调度模型（${batch.length} 个子任务已结束）。`)
+      }
+    }
+
+    const off = window.pirtenApi.onWorkerSettled((evt) => {
+      if (!autoWakeRef.current) return
+      const idx = pendingWakeEventsRef.current.findIndex((p) => p.taskId === evt.taskId)
+      if (idx >= 0) pendingWakeEventsRef.current[idx] = evt
+      else pendingWakeEventsRef.current.push(evt)
+      if (wakeTimerRef.current) clearTimeout(wakeTimerRef.current)
+      wakeTimerRef.current = setTimeout(() => {
+        void flushWakeEvents()
+      }, 3000)
+    })
+
+    return () => {
+      off()
+      if (wakeTimerRef.current) clearTimeout(wakeTimerRef.current)
+    }
+  }, [])
+
+  // Subscribe to live session events when inspecting a worker
+  useEffect(() => {
+    if (!inspectTaskId) return
+    const off = window.pirtenApi.onSessionEvent((evt) => {
+      if (evt.taskId !== inspectTaskId) return
+      setInspectEvents((prev) => {
+        if (prev.some((p) => p.id === evt.id)) return prev
+        return [...prev, evt].slice(-200)
+      })
+    })
+    return () => off()
+  }, [inspectTaskId])
+
+  useEffect(() => {
+    if (inspectTaskId && eventsEndRef.current) {
+      eventsEndRef.current.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [inspectEvents.length, inspectTaskId])
+
+  const activeConv = useMemo(
+    () => conversations.find((c) => c.id === activeConvId) ?? null,
+    [conversations, activeConvId]
+  )
+  const defaultProfile = useMemo(
+    () => supervisorProfiles.find((p) => p.isDefault) ?? supervisorProfiles[0] ?? null,
+    [supervisorProfiles]
+  )
+
+  const sessionById = useMemo(() => {
+    const map = new Map<string, SessionRecord>()
+    for (const s of sessions) map.set(s.id, s)
+    return map
+  }, [sessions])
+
+  const accountById = useMemo(() => {
+    const map = new Map<string, AccountRecord>()
+    for (const a of accounts) map.set(a.id, a)
+    return map
+  }, [accounts])
+
+  const { activeTasks, archivedTasks } = useMemo(() => {
+    const nowMs = Date.now()
+    const sorted = [...tasks].sort((a, b) => b.updatedAt - a.updatedAt)
+    const active: TaskRecord[] = []
+    const archived: TaskRecord[] = []
+    for (const t of sorted) {
+      if (isActiveTask(t, nowMs)) active.push(t)
+      else archived.push(t)
+    }
+    return { activeTasks: active, archivedTasks: archived }
+  }, [tasks])
+
+  const visibleTasks = taskTab === 'active' ? activeTasks : archivedTasks
+  const inspectTask = useMemo(
+    () => (inspectTaskId ? tasks.find((t) => t.id === inspectTaskId) ?? null : null),
+    [inspectTaskId, tasks]
+  )
+  const inspectSession = inspectTask?.currentSessionId
+    ? sessionById.get(inspectTask.currentSessionId) ?? null
+    : null
+  const inspectAccount = inspectTask?.assignedAccountId
+    ? accountById.get(inspectTask.assignedAccountId) ?? null
+    : null
+  const timelineBlocks = useMemo(() => buildTimelineBlocks(inspectEvents), [inspectEvents])
+
+  const handleNewChat = async () => {
+    const conv = await window.pirtenApi.dshCreateConversation('新对话')
+    setActiveConvId(conv.id)
+    setMessages([])
+    setComposerText('')
+    setAttachments([])
+    await refreshConversations()
+  }
+
+  const handleSend = async (overrideText?: string) => {
+    const text = (overrideText ?? composerText).trim()
+    if (!text && attachments.length === 0) return
+    setSending(true)
+    try {
+      let convId = activeConvId
+      if (!convId) {
+        const created = await window.pirtenApi.dshCreateConversation(text.slice(0, 32) || '新对话')
+        convId = created.id
+        setActiveConvId(created.id)
+      }
+      const res = await window.pirtenApi.dshSendQuery({
+        conversationId: convId,
+        text,
+        filePaths: attachments
+      })
+      if (overrideText === undefined) {
+        setComposerText('')
+        setAttachments([])
+      }
+      setMessages((prev) => [...prev, res.userMessage])
+      await refreshConversations()
+      if (!res.ok && res.error) {
+        message.error(res.error)
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const handlePickFiles = async () => {
+    setPlusOpen(false)
+    const files = await window.pirtenApi.pickFiles()
+    if (files.length > 0) {
+      setAttachments((prev) => Array.from(new Set([...prev, ...files])))
+    }
+  }
+
+  const handleSearch = async (q: string) => {
+    setSearchQuery(q)
+    const found = await window.pirtenApi.dshListConversations(q).catch(() => [])
+    setSearchResults(found)
+  }
+
+  const handleDshRestart = async () => {
+    setBusyDsh(true)
+    try {
+      const next = await window.pirtenApi.dshRestart()
+      setDshState(next)
+      message.info('正在重启原生 DSH SDK 引擎…')
+    } finally {
+      setBusyDsh(false)
+    }
+  }
+
+  const refreshInspectDiff = async (task: TaskRecord) => {
+    if (!task.worktreePath || !task.branchName) return
+    setRefreshingDiff(true)
+    try {
+      const diff = await window.pirtenApi.getTaskDiff(task.id).catch(() => null)
+      setInspectDiff(diff)
+    } finally {
+      setRefreshingDiff(false)
+    }
+  }
+
+  const openInspect = async (task: TaskRecord) => {
+    setInspectTaskId(task.id)
+    setInspectEvents([])
+    setInspectDiff(null)
+    setFollowupText('')
+    setInspectViewMode('timeline')
+    setExpandedToolGroups(new Set())
+    setExpandedPrompts(new Set())
+    if (task.currentSessionId) {
+      const evts = await window.pirtenApi.getSessionEvents(task.currentSessionId).catch(() => [])
+      setInspectEvents(evts.slice(-200))
+    }
+    if (task.worktreePath && task.branchName) {
+      void refreshInspectDiff(task)
+    }
+  }
+
+  const handleSendFollowup = async () => {
+    if (!inspectTask || !followupText.trim()) return
+    setSendingFollowup(true)
+    try {
+      await window.pirtenApi.sendFollowup(inspectTask.id, followupText.trim())
+      setFollowupText('')
+      message.success('已向该子任务原会话发送追加指令。')
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSendingFollowup(false)
+    }
+  }
+
+  const dshMeta = DSH_STATUS_META[dshState.status]
+
+  // Only kept items: 文件(file) / 目标(goal) / 计划(plan) / 压缩(compact)
+  const plusMenuContent = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 220 }}>
+      <Button type="text" style={{ justifyContent: 'flex-start' }} icon={<FilePlus size={14} />} onClick={() => void handlePickFiles()}>
+        文件 <span style={{ color: 'var(--text-muted)', fontSize: 11, marginLeft: 'auto' }}>file</span>
+      </Button>
+      <Button
+        type="text"
+        style={{ justifyContent: 'flex-start' }}
+        icon={<Target size={14} />}
+        onClick={() => {
+          setPlusOpen(false)
+          setComposerText((prev) => `/goal ${prev}`)
+        }}
+      >
+        目标 <span style={{ color: 'var(--text-muted)', fontSize: 11, marginLeft: 'auto' }}>goal</span>
+      </Button>
+      <Button
+        type="text"
+        style={{ justifyContent: 'flex-start' }}
+        icon={<ListChecks size={14} />}
+        onClick={() => {
+          setPlusOpen(false)
+          setComposerText((prev) => `/plan ${prev}`)
+        }}
+      >
+        计划 <span style={{ color: 'var(--text-muted)', fontSize: 11, marginLeft: 'auto' }}>plan</span>
+      </Button>
+      <Button
+        type="text"
+        style={{ justifyContent: 'flex-start' }}
+        icon={<Minimize2 size={14} />}
+        onClick={() => {
+          setPlusOpen(false)
+          void handleSend('/compact')
+        }}
+      >
+        压缩 <span style={{ color: 'var(--text-muted)', fontSize: 11, marginLeft: 'auto' }}>compact</span>
+      </Button>
+    </div>
+  )
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', width: '100%', overflow: 'hidden' }}>
+      {/* Slim native toolbar */}
+      <div className="workspace-toolbar">
+        <Space size={6} wrap>
+          <Tag color={dshMeta.color} style={{ margin: 0 }}>
+            DSH · {dshMeta.label}
+          </Tag>
+          {dshState.mcpPort && (
+            <Tooltip title="内置 pirten-mcp 已挂载到隔离 DSH SDK 引擎">
+              <Tag color="purple" className="tabular" style={{ margin: 0 }}>
+                MCP :{dshState.mcpPort}
+              </Tag>
+            </Tooltip>
+          )}
+          <Tooltip title="当前子 Agent 默认模型（可在左侧「可用模型」切换）">
+            <Tag color="geekblue" className="mono" style={{ margin: 0 }}>
+              {settings.defaultWorkerModel || 'gpt-6.3-astra'}
+            </Tag>
+          </Tooltip>
+          <Button size="small" icon={<Plus size={12} />} onClick={() => void handleNewChat()}>
+            新建聊天
+          </Button>
+          <Button
+            size="small"
+            icon={<History size={12} />}
+            onClick={() => {
+              void refreshConversations()
+              setHistoryOpen(true)
+            }}
+          >
+            所有聊天
+          </Button>
+          <Button
+            size="small"
+            icon={<Search size={12} />}
+            onClick={() => {
+              void handleSearch('')
+              setSearchOpen(true)
+            }}
+          >
+            搜索
+          </Button>
+        </Space>
+
+        <Space size={6}>
+          <Tooltip title="子任务结束且调度空闲时，通过原生 SDK JSON-RPC 自动发送通知唤醒">
+            <Button
+              size="small"
+              type={autoWakeDsh ? 'default' : 'dashed'}
+              icon={autoWakeDsh ? <Bell size={12} style={{ color: '#4ade80' }} /> : <BellOff size={12} />}
+              onClick={() => setAutoWakeDsh((v) => !v)}
+            >
+              自动唤醒
+            </Button>
+          </Tooltip>
+          <Button
+            size="small"
+            icon={<RefreshCw size={12} />}
+            loading={busyDsh}
+            onClick={() => void handleDshRestart()}
+          >
+            重启引擎
+          </Button>
+          <Button
+            size="small"
+            type={drawerOpen ? 'primary' : 'default'}
+            ghost={drawerOpen}
+            icon={drawerOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
+            onClick={() => setDrawerOpen((v) => !v)}
+          >
+            子任务 {activeTasks.length > 0 ? `(${activeTasks.length})` : ''}
+          </Button>
+        </Space>
+      </div>
+
+      {/* Main split body: 100% Native Chat Workbench + Right Worker Monitor */}
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            background: '#09090b',
+            overflow: 'hidden'
+          }}
+        >
+          {/* Engine status warning if needed */}
+          {dshState.status !== 'running' && (
+            <div
+              style={{
+                padding: '10px 18px',
+                borderBottom: '1px solid var(--border-subtle)',
+                background: 'rgba(99,102,241,0.06)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                fontSize: 12.5
+              }}
+            >
+              <Space size={8}>
+                <Activity size={14} color="#818cf8" />
+                <span>
+                  {dshState.status === 'starting' && '正在启动纯净隔离的 DSH SDK 引擎…'}
+                  {dshState.status === 'not_installed' && '本机尚未安装 DSH CLI'}
+                  {dshState.status === 'error' && `引擎异常：${dshState.error ?? '未知错误'}`}
+                  {dshState.status === 'stopped' && '引擎尚未启动'}
+                </span>
+              </Space>
+              <Space size={6}>
+                {dshState.status === 'not_installed' && onOpenOnboarding && (
+                  <Button size="small" type="primary" icon={<Sparkles size={12} />} onClick={onOpenOnboarding}>
+                    一键安装 DSH
+                  </Button>
+                )}
+                <Button size="small" loading={busyDsh} onClick={() => void handleDshRestart()}>
+                  启动 / 重试
+                </Button>
+              </Space>
+            </div>
+          )}
+
+          {/* Active conversation header */}
+          {activeConv && (
+            <div
+              style={{
+                padding: '7px 24px',
+                borderBottom: '1px solid var(--border-subtle)',
+                background: 'rgba(255,255,255,0.015)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                fontSize: 12
+              }}
+            >
+              <span
+                style={{
+                  fontWeight: 500,
+                  color: 'var(--text-secondary)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                {activeConv.title}
+              </span>
+              {activeConv.modelLabel && (
+                <Tag style={{ margin: 0, fontSize: 10.5 }} className="mono">
+                  {activeConv.modelLabel}
+                </Tag>
+              )}
+            </div>
+          )}
+
+          {/* Native message stream */}
+          <div
+            style={{
+              flex: 1,
+              overflowY: 'auto',
+              padding: '20px 28px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14
+            }}
+          >
+            {visibleMessages.length === 0 ? (
+              <div style={{ margin: 'auto', textAlign: 'center', maxWidth: 460 }}>
+                <Sparkles size={28} color="#818cf8" style={{ opacity: 0.9, marginBottom: 10 }} />
+                <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 6 }}>
+                  Pirten 原生多 Agent 工作台
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.65 }}>
+                  直接描述你想开发的项目路径与目标，主调度引擎（DSH SDK）会自动拆解、派发给官方 Codex / Gemini CLI 并发执行，完工毫秒级唤醒验收与合并。
+                </div>
+              </div>
+            ) : (
+              visibleMessages.map((msg) => {
+                const notice = classifySystemNotice(msg)
+                if (notice) {
+                  const isOpen = expandedSystemNotices.has(msg.id)
+                  const toggle = () => {
+                    setExpandedSystemNotices((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(msg.id)) next.delete(msg.id)
+                      else next.add(msg.id)
+                      return next
+                    })
+                  }
+                  if (notice.kind === 'compact') {
+                    return (
+                      <div key={msg.id} className="dsh-compact-wrap">
+                        <div className="dsh-compact-divider">
+                          <span className="dsh-compact-rule" />
+                          <button type="button" className="dsh-compact-pill" onClick={toggle}>
+                            <Minimize2 size={11} />
+                            <span>{notice.label}</span>
+                            {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                          </button>
+                          <span className="dsh-compact-rule" />
+                        </div>
+                        {isOpen && (
+                          <div className="dsh-system-body">
+                            <div className="md-body">
+                              <ReactMarkdown remarkPlugins={[remarkGfm]}>{notice.body}</ReactMarkdown>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  }
+                  return (
+                    <div key={msg.id} className="dsh-system-wrap">
+                      <button type="button" className="dsh-system-line" onClick={toggle}>
+                        <span className="dsh-system-dot" />
+                        <span className="dsh-system-label">{notice.label}</span>
+                        {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                      </button>
+                      {isOpen && (
+                        <pre className="dsh-system-body dsh-system-pre">{notice.body}</pre>
+                      )}
+                    </div>
+                  )
+                }
+
+                if (msg.role === 'user') {
+                  return (
+                    <div key={msg.id} className="wt-user-bubble" style={{ maxWidth: '78%' }}>
+                      {msg.content}
+                    </div>
+                  )
+                }
+
+                const thinkOpen = expandedThinking.has(msg.id)
+                const hasRunningTool = msg.toolCalls.some((t) => t.status === 'running')
+                const toolsOpen = hasRunningTool || expandedChatTools.has(msg.id)
+                const latestToolName = msg.toolCalls[msg.toolCalls.length - 1]?.name ?? ''
+                return (
+                  <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '90%' }}>
+                    {msg.thinking && (
+                      <div className="wt-tool-group">
+                        <button
+                          type="button"
+                          className="wt-tool-group-header"
+                          onClick={() => {
+                            setExpandedThinking((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(msg.id)) next.delete(msg.id)
+                              else next.add(msg.id)
+                              return next
+                            })
+                          }}
+                        >
+                          <span className="wt-tool-group-title">
+                            <Sparkles size={12} color="#a5b4fc" />
+                            <span>思考过程</span>
+                          </span>
+                          {thinkOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        </button>
+                        {thinkOpen && (
+                          <div
+                            style={{
+                              padding: '8px 10px',
+                              fontSize: 11.5,
+                              color: 'var(--text-muted)',
+                              whiteSpace: 'pre-wrap',
+                              borderTop: '1px solid var(--border-subtle)',
+                              lineHeight: 1.5
+                            }}
+                          >
+                            {msg.thinking}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {msg.toolCalls.length > 0 && (
+                      <div className="wt-tool-group">
+                        <button
+                          type="button"
+                          className="wt-tool-group-header"
+                          onClick={() => {
+                            setExpandedChatTools((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(msg.id)) next.delete(msg.id)
+                              else next.add(msg.id)
+                              return next
+                            })
+                          }}
+                        >
+                          <span className="wt-tool-group-title">
+                            {hasRunningTool ? (
+                              <Loader2 size={12} className="spin-icon" color="#818cf8" />
+                            ) : (
+                              <Wrench size={12} color="#34d399" />
+                            )}
+                            <span style={{ fontWeight: 500, color: 'var(--text)' }}>
+                              {hasRunningTool
+                                ? `正在执行工具（${msg.toolCalls.length}）`
+                                : `执行了 ${msg.toolCalls.length} 项工具`}
+                            </span>
+                            {!toolsOpen && latestToolName && (
+                              <span className="wt-tool-group-preview">{latestToolName}</span>
+                            )}
+                          </span>
+                          {toolsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        </button>
+                        {toolsOpen && (
+                          <div className="wt-tool-list">
+                            {msg.toolCalls.map((tc) => {
+                              const detailKey = `${msg.id}:${tc.id}`
+                              const detailOpen = expandedChatToolDetails.has(detailKey)
+                              const hasDetail = Boolean(tc.detail && tc.detail.trim())
+                              return (
+                                <div key={tc.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                  <button
+                                    type="button"
+                                    className={`wt-tool-row${hasDetail ? ' is-clickable' : ''}`}
+                                    onClick={() => {
+                                      if (!hasDetail) return
+                                      setExpandedChatToolDetails((prev) => {
+                                        const next = new Set(prev)
+                                        if (next.has(detailKey)) next.delete(detailKey)
+                                        else next.add(detailKey)
+                                        return next
+                                      })
+                                    }}
+                                  >
+                                    {tc.status === 'running' ? (
+                                      <Loader2 size={11} className="spin-icon" color="#818cf8" />
+                                    ) : tc.status === 'error' ? (
+                                      <AlertCircle size={11} color="#f87171" />
+                                    ) : (
+                                      <CheckCircle2 size={11} color="#4ade80" />
+                                    )}
+                                    <span style={{ flex: 1, textAlign: 'left' }}>{tc.name}</span>
+                                    {hasDetail && (
+                                      detailOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />
+                                    )}
+                                  </button>
+                                  {hasDetail && detailOpen && (
+                                    <pre className="wt-tool-detail-pre">{tc.detail}</pre>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(msg.content || msg.status === 'streaming') && (
+                      <div className={msg.status === 'error' ? 'wt-error-card' : 'wt-assistant-block'}>
+                        {msg.status === 'error' ? (
+                          msg.content
+                        ) : (
+                          <div className="md-body">
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                              {msg.content || '思考中…'}
+                            </ReactMarkdown>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })
+            )}
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* Native Composer */}
+          <div style={{ padding: '12px 24px 18px', borderTop: '1px solid var(--border-subtle)', background: 'var(--bg-panel)' }}>
+            <div
+              style={{
+                border: '1px solid var(--border-strong)',
+                borderRadius: 12,
+                background: 'var(--bg-surface)',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8
+              }}
+            >
+              {attachments.length > 0 && (
+                <Space size={6} wrap>
+                  {attachments.map((file) => (
+                    <Tag
+                      key={file}
+                      closable
+                      onClose={() => setAttachments((prev) => prev.filter((f) => f !== file))}
+                      icon={<Paperclip size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}
+                      style={{ margin: 0 }}
+                    >
+                      {file.split(/[\\/]/).pop()}
+                    </Tag>
+                  ))}
+                </Space>
+              )}
+
+              <Input.TextArea
+                value={composerText}
+                onChange={(e) => setComposerText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    void handleSend()
+                  }
+                }}
+                autoSize={{ minRows: 2, maxRows: 6 }}
+                variant="borderless"
+                placeholder="描述你想构建的内容（Enter 发送，Shift+Enter 换行）"
+                style={{ padding: 0, fontSize: 13 }}
+              />
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <Space size={6}>
+                  <Popover
+                    open={plusOpen}
+                    onOpenChange={setPlusOpen}
+                    trigger="click"
+                    placement="topLeft"
+                    content={plusMenuContent}
+                  >
+                    <Button size="small" shape="circle" icon={<Plus size={14} />} />
+                  </Popover>
+
+                  <Select
+                    size="small"
+                    variant="filled"
+                    style={{ minWidth: 124 }}
+                    value={activeConv?.permissionMode ?? 'danger-full-access'}
+                    prefix={<Shield size={12} style={{ color: '#818cf8' }} />}
+                    options={PERMISSION_OPTIONS}
+                    onChange={(preset: DshPermissionPreset) => {
+                      if (activeConvId) {
+                        void window.pirtenApi
+                          .dshSetPermission({ conversationId: activeConvId, preset })
+                          .then(() => refreshConversations())
+                      }
+                    }}
+                  />
+                </Space>
+
+                <Space size={8}>
+                  <Select
+                    size="small"
+                    variant="filled"
+                    style={{ minWidth: 210 }}
+                    value={defaultProfile?.id}
+                    placeholder="选择决策模型"
+                    disabled={supervisorProfiles.length === 0}
+                    options={supervisorProfiles.map((p) => ({
+                      value: p.id,
+                      label: `${p.name} · ${p.model}`
+                    }))}
+                    onChange={(profileId) => {
+                      void window.pirtenApi.dshSwitchModel({ profileId }).then((next) => {
+                        setDshState(next)
+                        onRefresh()
+                        message.success('已切换工作台决策模型。')
+                      })
+                    }}
+                  />
+                  <Button
+                    type="primary"
+                    shape="circle"
+                    size="small"
+                    icon={<Send size={13} />}
+                    loading={sending}
+                    onClick={() => void handleSend()}
+                  />
+                </Space>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Collapsible Right Drawer: Live Worker Monitor */}
+        {drawerOpen && (
+          <div className="worker-drawer-panel">
+            <div
+              style={{
+                padding: '12px 14px',
+                borderBottom: '1px solid var(--border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>子任务实时监控</span>
+                <span className="tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  ≥{MIN_USER_TURNS} 轮用户 / ≥{MIN_SAFE_ASSISTANT_TURNS} 轮助手
+                </span>
+              </div>
+              <Segmented
+                block
+                size="small"
+                value={taskTab}
+                onChange={(val) => setTaskTab(val as 'active' | 'archived')}
+                options={[
+                  { value: 'active', label: `活跃 (${activeTasks.length})` },
+                  { value: 'archived', label: `归档 (${archivedTasks.length})` }
+                ]}
+              />
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {visibleTasks.length === 0 ? (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {taskTab === 'active'
+                        ? '当前暂无活跃子任务。在左侧下发开发目标即可自动派发并实时监控。'
+                        : '暂无历史归档任务。'}
+                    </span>
+                  }
+                />
+              ) : (
+                visibleTasks.map((task) => {
+                  const session = task.currentSessionId ? sessionById.get(task.currentSessionId) : undefined
+                  const account = task.assignedAccountId ? accountById.get(task.assignedAccountId) : undefined
+                  const meta = TASK_STATUS_META[task.status]
+                  const isRunning = ['running', 'handing_off', 'verifying'].includes(task.status)
+                  const userTurns = session?.userTurns ?? 0
+                  const asstTurns = session?.assistantAndToolTurns ?? 0
+                  const inputTokens = session?.inputTokens ?? 0
+                  const cachedTokens = session?.cachedInputTokens ?? 0
+                  const outputTokens = session?.outputTokens ?? 0
+                  const speed = session?.tokensPerSec ?? 0
+                  const cachePct = inputTokens > 0 ? Math.min(100, Math.round((cachedTokens / inputTokens) * 100)) : 0
+                  const handoffTarget = account?.recommendedHandoffTurns ?? settings.handoffTurnThreshold
+                  const gateOk = userTurns >= MIN_USER_TURNS && asstTurns >= MIN_SAFE_ASSISTANT_TURNS
+                  const progressPct = Math.min(100, Math.round((asstTurns / Math.max(1, handoffTarget)) * 100))
+                  const gatePct = Math.min(100, Math.round((MIN_SAFE_ASSISTANT_TURNS / Math.max(1, handoffTarget)) * 100))
+
+                  return (
+                    <div
+                      key={task.id}
+                      className={`worker-card${isRunning ? ' is-running' : ''}`}
+                      onClick={() => void openInspect(task)}
+                    >
+                      <div className="worker-card-header">
+                        <span className="worker-card-title">{task.title}</span>
+                        <Tag color={meta.color} style={{ margin: 0, flexShrink: 0, fontSize: 10.5, lineHeight: '18px' }}>
+                          {isRunning && (
+                            <span
+                              className="titlebar-dot active"
+                              style={{ display: 'inline-block', width: 5, height: 5, marginRight: 4, verticalAlign: 'middle' }}
+                            />
+                          )}
+                          {meta.label}
+                        </Tag>
+                      </div>
+
+                      <div className="worker-meta-row">
+                        <span>{task.cliType}</span>
+                        {account && <span>· {account.name}</span>}
+                        {account?.magpieProviderId && (
+                          <Tag color="purple" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>
+                            {account.magpieProviderId}
+                          </Tag>
+                        )}
+                      </div>
+
+                      <div className="worker-metrics-grid">
+                        <div className="worker-metric-cell">
+                          <span className="worker-metric-label">轮次（用 / 助）</span>
+                          <span className="worker-metric-value">
+                            <span style={{ color: userTurns >= MIN_USER_TURNS ? '#4ade80' : '#fbbf24' }}>
+                              {userTurns}/{MIN_USER_TURNS}
+                            </span>
+                            <span style={{ color: 'var(--text-muted)' }}>·</span>
+                            <span style={{ color: asstTurns >= MIN_SAFE_ASSISTANT_TURNS ? '#4ade80' : '#fbbf24' }}>
+                              {asstTurns}/{handoffTarget}
+                            </span>
+                          </span>
+                        </div>
+                        <Tooltip title={inputTokens > 0 ? `单次请求上下文（缓存 ${formatTokensCompact(cachedTokens)} · ${cachePct}%）` : '暂无上下文数据'}>
+                          <div className="worker-metric-cell">
+                            <span className="worker-metric-label">上下文</span>
+                            <span className="worker-metric-value">
+                              {formatTokensCompact(inputTokens)}/{Math.round(settings.handoffTokenThreshold / 1000)}K
+                            </span>
+                          </div>
+                        </Tooltip>
+                        <div className={`worker-metric-cell${isRunning && speed > 0 ? ' worker-speed-live' : ''}`}>
+                          <span className="worker-metric-label">实时速率</span>
+                          <span className="worker-metric-value">
+                            <Zap size={10} style={{ opacity: speed > 0 ? 1 : 0.45, flexShrink: 0 }} />
+                            <span>{formatSpeed(speed, isRunning)}</span>
+                          </span>
+                        </div>
+                        <div className="worker-metric-cell">
+                          <span className="worker-metric-label">累计输出</span>
+                          <span className="worker-metric-value">{formatTokensCompact(outputTokens)} tok</span>
+                        </div>
+                      </div>
+
+                      <Tooltip title={`安全门禁 ≥${MIN_SAFE_ASSISTANT_TURNS} 轮 ｜ 交接阈值 ${handoffTarget} 轮`}>
+                        <div className="worker-progress-track">
+                          <div
+                            className={`worker-progress-fill ${gateOk ? 'ready' : progressPct > 85 ? 'warn' : ''}`}
+                            style={{ width: `${progressPct}%` }}
+                          />
+                          <div className="worker-progress-gate" style={{ left: `${gatePct}%` }} />
+                        </div>
+                      </Tooltip>
+
+                      <div className="worker-card-footer">
+                        {gateOk ? (
+                          <span className="worker-gate-badge ok">
+                            <CheckCircle2 size={10} />
+                            门禁已达
+                          </span>
+                        ) : (
+                          <span className="worker-gate-badge pending">
+                            门禁 {asstTurns}/{MIN_SAFE_ASSISTANT_TURNS}
+                          </span>
+                        )}
+                        <div onClick={(e) => e.stopPropagation()}>
+                          {['running', 'handing_off', 'verifying', 'queued'].includes(task.status) ? (
+                            <Button size="small" icon={<Pause size={11} />} onClick={() => void window.pirtenApi.pauseTask(task.id)}>
+                              暂停
+                            </Button>
+                          ) : task.status !== 'merged' ? (
+                            <Button size="small" icon={<Play size={11} />} onClick={() => void window.pirtenApi.resumeTask(task.id)}>
+                              继续
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* All Conversations Drawer */}
+      <Drawer
+        title="所有聊天"
+        placement="left"
+        width={340}
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        extra={
+          <Button size="small" type="primary" icon={<Plus size={12} />} onClick={() => { setHistoryOpen(false); void handleNewChat() }}>
+            新建
+          </Button>
+        }
+      >
+        {conversations.length === 0 ? (
+          <Empty description="暂无聊天记录" />
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {conversations.map((c) => (
+              <div
+                key={c.id}
+                className="worker-card"
+                style={{
+                  padding: '9px 12px',
+                  borderColor: c.id === activeConvId ? 'var(--accent-border)' : undefined,
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between'
+                }}
+                onClick={() => {
+                  setActiveConvId(c.id)
+                  setHistoryOpen(false)
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {c.title}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    {new Date(c.updatedAt).toLocaleString('zh-CN')}
+                  </div>
+                </div>
+                <Button
+                  size="small"
+                  type="text"
+                  danger
+                  icon={<Trash2 size={12} />}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void window.pirtenApi.dshDeleteConversation(c.id).then(() => {
+                      if (activeConvId === c.id) setActiveConvId(null)
+                      void refreshConversations()
+                    })
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </Drawer>
+
+      {/* Search Conversations Modal */}
+      <Modal
+        title="搜索工作区聊天"
+        open={searchOpen}
+        onCancel={() => setSearchOpen(false)}
+        footer={null}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <Input
+            prefix={<Search size={14} />}
+            placeholder="输入标题或聊天内容关键字…"
+            value={searchQuery}
+            onChange={(e) => void handleSearch(e.target.value)}
+            autoFocus
+          />
+          <div style={{ maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {searchResults.length === 0 ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无匹配聊天" />
+            ) : (
+              searchResults.map((c) => (
+                <div
+                  key={c.id}
+                  className="worker-card"
+                  style={{ padding: '8px 12px' }}
+                  onClick={() => {
+                    setActiveConvId(c.id)
+                    setSearchOpen(false)
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>{c.title}</div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    {new Date(c.updatedAt).toLocaleString('zh-CN')}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Live Worker Inspection & DSH-style Timeline Drawer */}
+      <Drawer
+        title={
+          inspectTask ? (
+            <Space>
+              <GitBranch size={14} />
+              <span>{inspectTask.title}</span>
+              <Tag color={TASK_STATUS_META[inspectTask.status].color}>
+                {TASK_STATUS_META[inspectTask.status].label}
+              </Tag>
+            </Space>
+          ) : null
+        }
+        width={720}
+        open={Boolean(inspectTask)}
+        onClose={() => setInspectTaskId(null)}
+        extra={
+          inspectTask && (
+            <Space size="small">
+              {inspectTask.worktreePath && inspectTask.branchName && (
+                <Button size="small" icon={<RefreshCw size={12} />} loading={refreshingDiff} onClick={() => void refreshInspectDiff(inspectTask)}>
+                  刷新 Diff
+                </Button>
+              )}
+              {inspectTask.status === 'ready_to_merge' && (
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<GitMerge size={12} />}
+                  onClick={() => {
+                    void window.pirtenApi.mergeTask(inspectTask.id).then((res) => {
+                      if (res.merged) message.success(res.message)
+                      else message.error(res.message)
+                    })
+                  }}
+                >
+                  合并分支
+                </Button>
+              )}
+            </Space>
+          )
+        }
+      >
+        {inspectTask && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, height: '100%' }}>
+            <div style={{ padding: '8px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.03)', fontSize: 12, display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
+              <Space size="small" wrap>
+                <span>CLI: <strong>{inspectTask.cliType}</strong></span>
+                {inspectAccount && <span>账号: <strong>{inspectAccount.name}</strong></span>}
+                {inspectAccount?.magpieProviderId && <Tag color="purple" style={{ margin: 0 }}>{inspectAccount.magpieProviderId}</Tag>}
+              </Space>
+              <span className="mono" style={{ fontSize: 11 }}>
+                用户 {inspectSession?.userTurns ?? 0}/{MIN_USER_TURNS} · 助手 {inspectSession?.assistantAndToolTurns ?? 0}/{inspectAccount?.recommendedHandoffTurns ?? settings.handoffTurnThreshold} · 上下文 {formatTokensCompact(inspectSession?.inputTokens ?? 0)} · 输出 {formatTokensCompact(inspectSession?.outputTokens ?? 0)} ·{' '}
+                <span style={{ color: (inspectSession?.tokensPerSec ?? 0) > 0 ? '#34d399' : undefined }}>
+                  {formatSpeed(inspectSession?.tokensPerSec ?? 0, ['running', 'handing_off', 'verifying'].includes(inspectTask.status))}
+                </span>
+              </span>
+            </div>
+
+            <Segmented
+              block
+              size="small"
+              value={inspectViewMode}
+              onChange={(val) => setInspectViewMode(val as 'timeline' | 'diff' | 'raw')}
+              options={[
+                { value: 'timeline', label: '对话进度' },
+                { value: 'diff', label: `Git 改动${inspectDiff?.hasChanges ? ' •' : ''}` },
+                { value: 'raw', label: `原始日志 (${inspectEvents.length})` }
+              ]}
+            />
+
+            {inspectViewMode === 'diff' ? (
+              <div style={{ flex: 1, minHeight: 180, overflowY: 'auto' }}>
+                <pre className="diff-box" style={{ minHeight: 180, whiteSpace: 'pre-wrap' }}>
+                  {inspectDiff
+                    ? `${inspectDiff.statusShort || '(无改动)'}${inspectDiff.diff ? `\n\n${inspectDiff.diff.slice(0, 12000)}` : ''}`
+                    : '暂无 Diff 信息，可点击右上角「刷新 Diff」。'}
+                </pre>
+              </div>
+            ) : inspectViewMode === 'raw' ? (
+              <div style={{ flex: 1, minHeight: 180, display: 'flex', flexDirection: 'column', gap: 4, overflowY: 'auto', padding: 8, borderRadius: 8, background: '#0c0d12', border: '1px solid var(--border-subtle)' }}>
+                {inspectEvents.map((e) => (
+                  <div key={e.id} style={{ fontSize: 11, padding: '4px 8px', borderRadius: 4, background: 'rgba(255,255,255,0.03)', fontFamily: 'var(--font-mono)', lineHeight: 1.45 }}>
+                    <Tag style={{ marginRight: 6, fontSize: 10 }}>{e.kind}</Tag>
+                    {e.summary}
+                  </div>
+                ))}
+                <div ref={eventsEndRef} />
+              </div>
+            ) : (
+              <div className="worker-timeline">
+                {timelineBlocks.map((block) => {
+                  if (block.type === 'user') {
+                    const isLong = block.text.length > 180
+                    const isOpen = expandedPrompts.has(block.id)
+                    return (
+                      <div key={block.id} className="wt-user-bubble">
+                        <div>{isLong && !isOpen ? `${block.text.slice(0, 180)}…` : block.text}</div>
+                        {isLong && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExpandedPrompts((prev) => {
+                                const next = new Set(prev)
+                                if (next.has(block.id)) next.delete(block.id)
+                                else next.add(block.id)
+                                return next
+                              })
+                            }}
+                            style={{ border: 'none', background: 'transparent', color: '#a5b4fc', fontSize: 11, padding: '4px 0 0', cursor: 'pointer' }}
+                          >
+                            {isOpen ? '收起指令' : '展开全部指令'}
+                          </button>
+                        )}
+                      </div>
+                    )
+                  }
+                  if (block.type === 'assistant') {
+                    return (
+                      <div key={block.id} className="wt-assistant-block">
+                        <div className="md-body">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.text}</ReactMarkdown>
+                        </div>
+                      </div>
+                    )
+                  }
+                  if (block.type === 'tool_group') {
+                    const isExpanded = block.running || expandedToolGroups.has(block.id)
+                    const latestLabel = block.items[block.items.length - 1]?.label ?? ''
+                    return (
+                      <div key={block.id} className="wt-tool-group">
+                        <button
+                          type="button"
+                          className="wt-tool-group-header"
+                          onClick={() => {
+                            setExpandedToolGroups((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(block.id)) next.delete(block.id)
+                              else next.add(block.id)
+                              return next
+                            })
+                          }}
+                        >
+                          <span className="wt-tool-group-title">
+                            {block.running ? <Loader2 size={12} className="spin-icon" color="#818cf8" /> : <Wrench size={12} color="#34d399" />}
+                            <span style={{ fontWeight: 500, color: 'var(--text)' }}>
+                              {block.running ? `正在执行工具（${block.items.length}）` : `执行了 ${block.items.length} 项工具`}
+                            </span>
+                            <span className="wt-tool-group-preview">{latestLabel}</span>
+                          </span>
+                          {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        </button>
+                        {isExpanded && (
+                          <div className="wt-tool-list">
+                            {block.items.map((item) => (
+                              <div key={item.id} className="wt-tool-row">
+                                {item.done ? <CheckCircle2 size={11} color="#4ade80" /> : <Loader2 size={11} className="spin-icon" color="#818cf8" />}
+                                <span>{item.label}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  }
+                  if (block.type === 'error') {
+                    return (
+                      <div key={block.id} className="wt-error-card">
+                        <Space size={6} style={{ marginBottom: 2 }}><AlertCircle size={12} /><strong>错误</strong></Space>
+                        <div>{block.text}</div>
+                      </div>
+                    )
+                  }
+                  return <div key={block.id} className="wt-system-pill">{block.text}</div>
+                })}
+                {timelineBlocks.length === 0 && (
+                  <div style={{ margin: 'auto', fontSize: 12, color: 'var(--text-muted)' }}>暂无对话与工具执行记录。</div>
+                )}
+                <div ref={eventsEndRef} />
+              </div>
+            )}
+
+            {inspectTask.currentSessionId && inspectTask.status !== 'merged' && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Input
+                  placeholder="向当前子任务原会话追加人工指令 / 验收反馈…"
+                  value={followupText}
+                  onChange={(e) => setFollowupText(e.target.value)}
+                  onPressEnter={() => void handleSendFollowup()}
+                  disabled={sendingFollowup}
+                />
+                <Button type="primary" icon={<Send size={13} />} loading={sendingFollowup} onClick={() => void handleSendFollowup()}>
+                  发送
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </Drawer>
+    </div>
+  )
+}

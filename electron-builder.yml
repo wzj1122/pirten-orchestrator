@@ -1,0 +1,43 @@
+appId: com.pirten.orchestrator
+productName: Pirten Orchestrator
+directories:
+  buildResources: build
+  output: dist
+files:
+  - "!**/.vscode/*"
+  - "!src/*"
+  - "!tests/*"
+  - "!docs/*"
+  - "!{tsconfig*.json,vitest.config.ts,electron.vite.config.ts}"
+  - "!MAINTENANCE.md"
+  - "!README.md"
+  - out/**/*
+  - build/icon.png
+  - package.json
+  - node_modules/sql.js/dist/sql-wasm.wasm
+asarUnpack:
+  - node_modules/sql.js/dist/sql-wasm.wasm
+linux:
+  icon: build/icon.png
+  target:
+    - AppImage
+    - deb
+    - rpm
+    - tar.gz
+  maintainer: wzj1122 <18293592881@163.com>
+  category: Development
+win:
+  icon: build/icon.png
+  target:
+    - nsis
+    - portable
+    - zip
+  executableName: PirtenOrchestrator
+  signAndEditExecutable: false
+nsis:
+  artifactName: ${productName}-${version}-win-x64-Setup.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+portable:
+  artifactName: ${productName}-${version}-win-x64-portable.${ext}

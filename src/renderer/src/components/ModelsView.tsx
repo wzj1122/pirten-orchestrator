@@ -1,0 +1,359 @@
+import React, { useCallback, useEffect, useState } from 'react'
+import { Alert, Button, Empty, Segmented, Space, Tag, Tooltip, message } from 'antd'
+import { CheckCircle2, Cpu, Download, RefreshCw, Zap } from 'lucide-react'
+import { resolveModelRouting } from '@shared/pirten-rules'
+import type {
+  AccountRecord,
+  AppSettings,
+  EnvironmentCheckResult,
+  InstallTarget,
+  PirtenModelStatusItem,
+  PirtenModelStatusSnapshot
+} from '@shared/types'
+
+interface ModelsViewProps {
+  accounts: AccountRecord[]
+  settings: AppSettings
+  envCheck: EnvironmentCheckResult | null
+  installingCli: InstallTarget | null
+  onInstallCli: (target: InstallTarget) => void
+  onRefresh: () => void
+}
+
+function formatStatusBadge(status: string): { label: string; color: string } {
+  if (status === 'healthy') return { label: '正常', color: 'success' }
+  if (status === 'unstable') return { label: '波动', color: 'warning' }
+  if (status === 'down' || status === 'offline') return { label: '不可用', color: 'error' }
+  return { label: status || '未知', color: 'default' }
+}
+
+function formatPct(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—'
+  return `${(value * 100).toFixed(1)}%`
+}
+
+function renderTrendBars(model: PirtenModelStatusItem) {
+  const recent = model.trend.slice(-20)
+  if (recent.length === 0) return null
+  return (
+    <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 22 }}>
+      {recent.map((pt, i) => {
+        const hasSample = pt.samples > 0 && pt.value !== null
+        const degraded = hasSample ? pt.value! : 0
+        const healthyRatio = Math.max(0.15, 1 - degraded)
+        const color = !hasSample
+          ? 'rgba(255,255,255,0.08)'
+          : degraded > 0.35
+            ? '#f59e0b'
+            : degraded > 0.1
+              ? '#eab308'
+              : '#22c55e'
+        const label = pt.at ? new Date(pt.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : ''
+        return (
+          <Tooltip
+            key={`${model.name}-${pt.at || i}`}
+            title={
+              hasSample
+                ? `${label} · 降智率 ${(degraded * 100).toFixed(1)}% · ${pt.samples} 次`
+                : `${label} · 暂无样本`
+            }
+          >
+            <div
+              style={{
+                flex: 1,
+                height: hasSample ? `${Math.round(healthyRatio * 100)}%` : '22%',
+                minHeight: 4,
+                borderRadius: 2,
+                background: color,
+                transition: 'height 0.2s ease'
+              }}
+            />
+          </Tooltip>
+        )
+      })}
+    </div>
+  )
+}
+
+export const ModelsView: React.FC<ModelsViewProps> = ({
+  accounts,
+  settings,
+  envCheck,
+  installingCli,
+  onInstallCli,
+  onRefresh
+}) => {
+  const [snapshot, setSnapshot] = useState<PirtenModelStatusSnapshot | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [savingModel, setSavingModel] = useState<string | null>(null)
+
+  const loadModels = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const data = await window.pirtenApi.getPirtenModelStatus()
+      setSnapshot(data)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadModels()
+    const timer = setInterval(() => {
+      void loadModels()
+    }, 30_000)
+    return () => clearInterval(timer)
+  }, [loadModels])
+
+  const opencodeInstalled = Boolean(envCheck?.adapters.find((a) => a.type === 'opencode')?.available)
+  const geminiCliInstalled = Boolean(envCheck?.adapters.find((a) => a.type === 'gemini-cli')?.available)
+  const geminiPref: 'gemini-cli' | 'opencode' = settings.geminiCliPreference ?? 'gemini-cli'
+  const selectedGeminiInstalled = geminiPref === 'gemini-cli' ? geminiCliInstalled : opencodeInstalled
+  const activeAccounts = accounts.filter((a) => a.enabled)
+  const geminiKeyReadyCount = activeAccounts.filter((a) => a.hasGeminiKey).length
+  const currentDefault = settings.defaultWorkerModel || 'gpt-6.3-astra'
+  const currentRouting = resolveModelRouting(currentDefault, settings.defaultCliType, geminiPref)
+
+  const selectGeminiClient = async (pref: 'gemini-cli' | 'opencode') => {
+    await window.pirtenApi.updateSettings({ geminiCliPreference: pref })
+    onRefresh()
+    message.success(
+      pref === 'gemini-cli'
+        ? '已切换 Gemini 默认客户端为官方 Gemini CLI（工具调用更稳）'
+        : '已切换 Gemini 默认客户端为 OpenCode（/v1beta）'
+    )
+  }
+
+  const selectDefaultModel = async (modelName: string) => {
+    setSavingModel(modelName)
+    try {
+      const routing = resolveModelRouting(modelName, settings.defaultCliType, geminiPref)
+      await window.pirtenApi.updateSettings({ defaultWorkerModel: routing.cleanModel })
+      onRefresh()
+      message.success(
+        routing.requiredGroup === 'gemini'
+          ? `已切换默认模型为 ${routing.cleanModel}（将自动使用 ${geminiPref === 'gemini-cli' ? 'Gemini CLI' : 'OpenCode'} + ${routing.protocolLabel}）`
+          : `已切换默认模型为 ${routing.cleanModel}（自动匹配 ${routing.protocolLabel}）`
+      )
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSavingModel(null)
+    }
+  }
+
+  return (
+    <div className="page-scroll">
+      <div className="page-head">
+        <div>
+          <h1>可用模型</h1>
+          <p>
+            实时同步 Pirten 可用模型状态与速度，点击设为默认子 Agent 模型。
+            系统会根据模型自动选择合规客户端与协议（无需手动改请求头）。
+          </p>
+        </div>
+        <Space size="small">
+          {snapshot?.updatedAt && (
+            <span className="tabular" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              更新于 {new Date(snapshot.updatedAt).toLocaleTimeString('zh-CN')}
+            </span>
+          )}
+          <Button icon={<RefreshCw size={14} />} loading={loading} onClick={() => void loadModels()}>
+            刷新模型状态
+          </Button>
+        </Space>
+      </div>
+
+      {currentRouting.requiredGroup === 'gemini' && !selectedGeminiInstalled && (
+        <Alert
+          type="warning"
+          showIcon
+          title={`当前默认选择了 Gemini 模型，但本机尚未安装 ${geminiPref === 'gemini-cli' ? 'Gemini CLI' : 'OpenCode'}`}
+          description="Pirten 的 Gemini 4 Neon 仅限官方 Gemini CLI 或 OpenCode 通过 /v1beta 协议调用，不支持 Codex CLI。"
+          action={
+            <Button
+              type="primary"
+              size="small"
+              icon={<Download size={13} />}
+              loading={installingCli === geminiPref}
+              onClick={() => onInstallCli(geminiPref)}
+            >
+              {geminiPref === 'gemini-cli' ? '一键安装 Gemini CLI' : '一键安装 OpenCode'}
+            </Button>
+          }
+        />
+      )}
+
+      {error && (
+        <Alert type="error" showIcon title="拉取可用模型状态失败" description={error} />
+      )}
+
+      {!snapshot && !error ? (
+        <div className="panel-surface" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
+          正在同步 Pirten 可用模型面板…
+        </div>
+      ) : snapshot && snapshot.models.length === 0 ? (
+        <div className="panel-surface">
+          <Empty description="当前未获取到可用模型列表" />
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: 14 }}>
+          {(snapshot?.models ?? []).map((model) => {
+            const badge = formatStatusBadge(model.status)
+            const routing = resolveModelRouting(model.name, settings.defaultCliType, geminiPref)
+            const isSelected = currentDefault === model.name
+            const isGemini = routing.requiredGroup === 'gemini'
+
+            return (
+              <div
+                key={model.name}
+                className="panel-surface"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                  borderColor: isSelected ? 'var(--accent-border)' : undefined,
+                  background: isSelected
+                    ? 'linear-gradient(180deg, rgba(99, 102, 241, 0.08) 0%, var(--bg-surface) 100%)'
+                    : undefined
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <Space size={6} wrap>
+                      <Cpu size={15} color={isSelected ? '#818cf8' : '#94a3b8'} />
+                      <strong className="mono" style={{ fontSize: 14.5 }}>
+                        {model.name}
+                      </strong>
+                    </Space>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                      自动协议：<span style={{ color: 'var(--text-secondary)' }}>{routing.protocolLabel}</span>
+                      {' · '}
+                      客户端：<span style={{ color: 'var(--text-secondary)' }}>{routing.allowedClientsLabel}</span>
+                    </div>
+                  </div>
+                  <Space size={4}>
+                    {isSelected && (
+                      <Tag color="purple" style={{ margin: 0 }}>
+                        当前默认
+                      </Tag>
+                    )}
+                    <Tag color={badge.color} style={{ margin: 0 }}>
+                      {badge.label}
+                    </Tag>
+                  </Space>
+                </div>
+
+                <div className="worker-metrics-grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+                  <div className="worker-metric-cell">
+                    <span className="worker-metric-label">输出速度</span>
+                    <span className="worker-metric-value" style={{ color: '#34d399' }}>
+                      <Zap size={11} />
+                      {model.speed !== null ? `${model.speed.toFixed(1)} tok/s` : '—'}
+                    </span>
+                  </div>
+                  <div className="worker-metric-cell">
+                    <span className="worker-metric-label">首字延迟 TTFT</span>
+                    <span className="worker-metric-value">
+                      {model.ttftMs !== null ? `${Math.round(model.ttftMs)} ms` : '—'}
+                    </span>
+                  </div>
+                  <div className="worker-metric-cell">
+                    <span className="worker-metric-label">缓存命中率</span>
+                    <span className="worker-metric-value">{formatPct(model.cacheHit)}</span>
+                  </div>
+                  <div className="worker-metric-cell">
+                    <span className="worker-metric-label">近 1h 正常率（样本）</span>
+                    <span className="worker-metric-value">
+                      {formatPct(model.normal1h)} · {model.samples.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
+                    <span>近 1 小时稳定性趋势</span>
+                    {isGemini ? (
+                      <span style={{ color: geminiKeyReadyCount > 0 ? '#4ade80' : '#fbbf24' }}>
+                        Gemini 密钥 {geminiKeyReadyCount}/{activeAccounts.length} 账号已同步
+                      </span>
+                    ) : (
+                      <span>OpenAI 密钥 {activeAccounts.length} 账号就绪</span>
+                    )}
+                  </div>
+                  {renderTrendBars(model)}
+                </div>
+
+                {isGemini && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontSize: 10.5, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span>Gemini 调用客户端</span>
+                      {!selectedGeminiInstalled && (
+                        <Button
+                          size="small"
+                          type="link"
+                          style={{ padding: 0, height: 'auto', fontSize: 11 }}
+                          loading={installingCli === geminiPref}
+                          onClick={() => onInstallCli(geminiPref)}
+                        >
+                          一键安装 {geminiPref === 'gemini-cli' ? 'Gemini CLI' : 'OpenCode'}
+                        </Button>
+                      )}
+                    </div>
+                    <Segmented
+                      block
+                      size="small"
+                      value={geminiPref}
+                      onChange={(val) => void selectGeminiClient(val as 'gemini-cli' | 'opencode')}
+                      options={[
+                        {
+                          value: 'gemini-cli',
+                          label: `Gemini CLI${geminiCliInstalled ? '' : '（未装）'}`
+                        },
+                        {
+                          value: 'opencode',
+                          label: `OpenCode${opencodeInstalled ? '' : '（未装）'}`
+                        }
+                      ]}
+                    />
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 'auto' }}>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    {isGemini
+                      ? `自动切至 ${geminiPref === 'gemini-cli' ? 'Gemini CLI' : 'OpenCode'} (/v1beta)`
+                      : `沿用默认 CLI (${settings.defaultCliType})`}
+                  </span>
+                  <Button
+                    size="small"
+                    type={isSelected ? 'default' : 'primary'}
+                    icon={isSelected ? <CheckCircle2 size={12} /> : undefined}
+                    loading={savingModel === model.name}
+                    disabled={isSelected}
+                    onClick={() => void selectDefaultModel(model.name)}
+                  >
+                    {isSelected ? '使用中' : '设为默认'}
+                  </Button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="panel-surface" style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
+        <strong style={{ color: 'var(--text)', display: 'block', marginBottom: 4 }}>
+          自动协议与客户端适配说明（无需手动修改请求头）
+        </strong>
+        <div>• <strong>Gemini CLI（@google/gemini-cli）</strong> 是 Google 第一方原生 CLI，工具调用与上下文管理比 OpenCode 更稳定；Pirten 的 <strong>gemini-4-neon-high</strong> 原生支持 <strong>Gemini CLI</strong> 与 <strong>OpenCode</strong> 二选一（均走 <code>/v1beta</code> + Gemini 分组密钥）。</div>
+        <div>• 选择 <strong>gemini-4-neon-high</strong> 时，系统按你选择的客户端自动切换；首次使用请在「多账号池」同步拉取分组密钥。</div>
+        <div>• 选择 <strong>gpt-6.3-astra / gpt-6.2-sol</strong> 时，自动使用 <strong>Codex CLI（Responses + WebSocket）</strong>，也可经 Magpie 编号路由调度。</div>
+      </div>
+    </div>
+  )
+}
