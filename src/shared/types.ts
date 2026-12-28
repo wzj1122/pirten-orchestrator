@@ -106,6 +106,8 @@ export interface AccountRecord {
   hasWebAuth: boolean
   needsReauth?: boolean
   hasGeminiKey?: boolean
+  loginEmail?: string | null
+  hasSavedPassword?: boolean
   pirtenUserId: string | null
   strategyMode: StrategyMode
   strategyNote: string | null
@@ -131,6 +133,7 @@ export interface AccountWithSecret extends AccountRecord {
   authToken: string | null
   refreshToken: string | null
   tokenExpiresAt: number | null
+  loginPassword?: string | null
 }
 
 export interface PirtenModelTrendPoint {
@@ -221,7 +224,8 @@ export interface PirtenPublicSettings {
 
 export interface DirectLoginInput {
   email: string
-  password: string
+  password?: string
+  useSavedPassword?: boolean
   turnstileToken?: string
   accountId?: string
 }

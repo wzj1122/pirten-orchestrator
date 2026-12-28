@@ -27,6 +27,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   const [drawerMode, setDrawerMode] = useState<'login' | 'register'>('login')
   const [bindAccountId, setBindAccountId] = useState<string | undefined>(undefined)
   const [reauthEmail, setReauthEmail] = useState<string | undefined>(undefined)
+  const [reauthHasSavedPassword, setReauthHasSavedPassword] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [syncingMagpie, setSyncingMagpie] = useState(false)
   const [magpieInfo, setMagpieInfo] = useState<MagpieDetectionResult | null>(null)
@@ -56,10 +57,16 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
     }
   }
 
-  const openAuth = (mode: 'login' | 'register', accountId?: string, initialEmail?: string) => {
+  const openAuth = (
+    mode: 'login' | 'register',
+    accountId?: string,
+    initialEmail?: string,
+    hasSavedPassword?: boolean
+  ) => {
     setDrawerMode(mode)
     setBindAccountId(accountId)
     setReauthEmail(initialEmail)
+    setReauthHasSavedPassword(Boolean(hasSavedPassword))
     setDrawerOpen(true)
   }
 
@@ -150,7 +157,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             {
               title: '账号',
               dataIndex: 'name',
-              width: 240,
+              width: 220,
               render: (_v, acc) => (
                 <Space size={6} style={{ whiteSpace: 'nowrap' }}>
                   <span style={{ fontWeight: 500 }}>{acc.name}</span>
@@ -167,25 +174,31 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             {
               title: 'API Key',
               dataIndex: 'apiKeyMasked',
-              width: 205,
+              width: 190,
               render: (v: string, acc) => (
                 <Space size={6} style={{ whiteSpace: 'nowrap' }}>
-                  <span
-                    className="mono"
-                    style={{
-                      whiteSpace: 'nowrap',
-                      color: acc.needsReauth ? '#f87171' : undefined
-                    }}
-                  >
-                    {v || '未获取'}
-                  </span>
-                  {acc.magpieProviderId && <Tag color="purple" style={{ margin: 0 }}>{acc.magpieProviderId}</Tag>}
+                  {acc.needsReauth ? (
+                    <Tooltip title="本地凭据已失效或需更新，请点击右侧「重新登录」">
+                      <Tag color="error" style={{ margin: 0, cursor: 'help' }}>
+                        密钥失效
+                      </Tag>
+                    </Tooltip>
+                  ) : (
+                    <span className="mono" style={{ whiteSpace: 'nowrap' }}>
+                      {v || '未获取'}
+                    </span>
+                  )}
+                  {acc.magpieProviderId && (
+                    <Tag color="purple" style={{ margin: 0 }}>
+                      {acc.magpieProviderId}
+                    </Tag>
+                  )}
                 </Space>
               )
             },
             {
               title: <span style={{ whiteSpace: 'nowrap' }}>活跃 / 上限</span>,
-              width: 96,
+              width: 92,
               align: 'center',
               render: (_v, acc) => (
                 <span className="mono" style={{ whiteSpace: 'nowrap' }}>
@@ -194,42 +207,67 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               )
             },
             {
-              title: '通过率 / 无限额度进度',
-              render: (_v, acc) => (
-                <div>
-                  <div>
-                    {acc.passRate}% ({acc.reviewedSessions})
-                    {acc.unlimitedEligible && <Tag color="gold" style={{ marginLeft: 6 }}>无限额度</Tag>}
-                  </div>
-                  {acc.unlimitedProgressNote && !acc.unlimitedEligible && (
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      {acc.unlimitedProgressNote}
-                    </div>
-                  )}
-                  {(acc.coolingSessionsCount ?? 0) > 0 && (
-                    <div style={{ fontSize: 11, color: '#fbbf24' }}>
-                      冷静期 {acc.coolingSessionsCount} 条（请勿随意撤回）
-                    </div>
-                  )}
-                  {acc.failureReasons.length > 0 && (
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      {acc.failureReasons
-                        .slice(0, 2)
-                        .map((r) => `${r.label}×${r.count}`)
-                        .join('、')}
-                    </div>
-                  )}
-                </div>
-              )
+              title: '通过率',
+              width: 135,
+              render: (_v, acc) => {
+                const tooltipLines: string[] = []
+                if (acc.unlimitedProgressNote && !acc.unlimitedEligible) {
+                  tooltipLines.push(acc.unlimitedProgressNote)
+                }
+                if ((acc.coolingSessionsCount ?? 0) > 0) {
+                  tooltipLines.push(`冷静期 ${acc.coolingSessionsCount} 条（请勿随意撤回）`)
+                }
+                if (acc.failureReasons.length > 0) {
+                  tooltipLines.push(
+                    `主要失分：${acc.failureReasons
+                      .slice(0, 3)
+                      .map((r) => `${r.label}×${r.count}`)
+                      .join('、')}`
+                  )
+                }
+                const cell = (
+                  <Space
+                    size={6}
+                    style={{
+                      whiteSpace: 'nowrap',
+                      cursor: tooltipLines.length > 0 ? 'help' : undefined
+                    }}
+                  >
+                    <span className="mono">
+                      {acc.passRate}% ({acc.reviewedSessions})
+                    </span>
+                    {acc.unlimitedEligible && (
+                      <Tag color="gold" style={{ margin: 0 }}>
+                        无限
+                      </Tag>
+                    )}
+                  </Space>
+                )
+                return tooltipLines.length > 0 ? (
+                  <Tooltip
+                    title={
+                      <div style={{ fontSize: 12, lineHeight: 1.55 }}>
+                        {tooltipLines.map((line, idx) => (
+                          <div key={idx}>{line}</div>
+                        ))}
+                      </div>
+                    }
+                  >
+                    {cell}
+                  </Tooltip>
+                ) : (
+                  cell
+                )
+              }
             },
             {
               title: '自动策略',
-              width: 138,
+              width: 132,
               render: (_v, acc) => {
                 const meta = STRATEGY_META[acc.strategyMode]
                 return (
                   <Tooltip title={acc.strategyNote ?? ''}>
-                    <Tag color={meta.color} style={{ margin: 0, whiteSpace: 'nowrap' }}>
+                    <Tag color={meta.color} style={{ margin: 0, whiteSpace: 'nowrap', cursor: acc.strategyNote ? 'help' : undefined }}>
                       {meta.label}
                       {acc.recommendedHandoffTurns ? ` · ${acc.recommendedHandoffTurns}轮` : ''}
                     </Tag>
@@ -239,27 +277,27 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             },
             {
               title: '状态',
-              width: 108,
+              width: 102,
               render: (_v, acc) => {
-                if (acc.needsReauth) return <Tag color="error" style={{ margin: 0 }}>需重新登录</Tag>
+                if (acc.needsReauth) return <Tag color="error" style={{ margin: 0, whiteSpace: 'nowrap' }}>需重新登录</Tag>
                 const now = Date.now()
-                if (acc.dailyLimitedUntil && acc.dailyLimitedUntil > now) return <Tag color="red" style={{ margin: 0 }}>日额度冷却</Tag>
-                if (acc.cooldownUntil && acc.cooldownUntil > now) return <Tag color="orange" style={{ margin: 0 }}>429 退避</Tag>
-                return acc.enabled ? <Tag color="green" style={{ margin: 0 }}>可用</Tag> : <Tag style={{ margin: 0 }}>已停用</Tag>
+                if (acc.dailyLimitedUntil && acc.dailyLimitedUntil > now) return <Tag color="red" style={{ margin: 0, whiteSpace: 'nowrap' }}>日额度冷却</Tag>
+                if (acc.cooldownUntil && acc.cooldownUntil > now) return <Tag color="orange" style={{ margin: 0, whiteSpace: 'nowrap' }}>429 退避</Tag>
+                return acc.enabled ? <Tag color="green" style={{ margin: 0, whiteSpace: 'nowrap' }}>可用</Tag> : <Tag style={{ margin: 0, whiteSpace: 'nowrap' }}>已停用</Tag>
               }
             },
             {
               title: '操作',
-              width: 215,
+              width: 205,
               render: (_v, acc) => {
-                const emailHint = acc.name.includes('@') ? acc.name : undefined
+                const emailHint = acc.loginEmail || (acc.name.includes('@') ? acc.name : undefined)
                 return (
                   <Space size={6} style={{ whiteSpace: 'nowrap' }}>
                     {acc.needsReauth || !acc.hasWebAuth ? (
                       <Button
                         size="small"
                         type="primary"
-                        onClick={() => openAuth('login', acc.id, emailHint)}
+                        onClick={() => openAuth('login', acc.id, emailHint, acc.hasSavedPassword)}
                       >
                         重新登录
                       </Button>
@@ -268,10 +306,10 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                         <Button size="small" loading={syncing} onClick={() => void handleSyncOne(acc.id)}>
                           同步
                         </Button>
-                        <Tooltip title="重新登录以刷新凭据与密钥">
+                        <Tooltip title={acc.hasSavedPassword ? '使用已存密码重新登录（仅需人机验证）' : '重新登录以刷新凭据与密钥'}>
                           <Button
                             size="small"
-                            onClick={() => openAuth('login', acc.id, emailHint)}
+                            onClick={() => openAuth('login', acc.id, emailHint, acc.hasSavedPassword)}
                           >
                             重登
                           </Button>
@@ -305,6 +343,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
         initialMode={drawerMode}
         accountId={bindAccountId}
         initialEmail={reauthEmail}
+        hasSavedPassword={reauthHasSavedPassword}
         onClose={() => setDrawerOpen(false)}
         onSuccess={(note) => message.success(note)}
       />

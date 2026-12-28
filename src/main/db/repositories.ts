@@ -348,6 +348,13 @@ export class Repositories {
     )
   }
 
+  setAccountLoginCredentials(accountId: string, email: string, password: string): void {
+    this.exec(
+      'UPDATE accounts SET login_email = ?, login_password_encrypted = ? WHERE id = ?',
+      [email.trim(), password ? this.secrets.encrypt(password) : null, accountId]
+    )
+  }
+
   private tryDecrypt(cipherText: unknown): { value: string; failed: boolean } {
     if (cipherText === null || cipherText === undefined) return { value: '', failed: false }
     const str = String(cipherText)
@@ -367,6 +374,7 @@ export class Repositories {
     const geminiRes = this.tryDecrypt(row.gemini_api_key_encrypted)
     const authRes = this.tryDecrypt(row.auth_token_encrypted)
     const refreshRes = this.tryDecrypt(row.refresh_token_encrypted)
+    const pwdRes = this.tryDecrypt(row.login_password_encrypted)
     const tokenExpiresAt =
       row.token_expires_at === null || row.token_expires_at === undefined
         ? null
@@ -378,13 +386,15 @@ export class Repositories {
         activeSessions,
         apiKeyRes,
         Boolean(authRes.value || refreshRes.value),
-        authRes.failed || refreshRes.failed
+        authRes.failed || refreshRes.failed,
+        Boolean(pwdRes.value)
       ),
       apiKey: apiKeyRes.value,
       geminiApiKey: geminiRes.value || null,
       authToken: authRes.value || null,
       refreshToken: refreshRes.value || null,
-      tokenExpiresAt
+      tokenExpiresAt,
+      loginPassword: pwdRes.value || null
     }
   }
 
@@ -393,7 +403,8 @@ export class Repositories {
     activeSessions: number,
     decryptedKey?: { value: string; failed: boolean },
     hasValidAuth?: boolean,
-    authFailed?: boolean
+    authFailed?: boolean,
+    hasSavedPasswordOverride?: boolean
   ): AccountRecord {
     const keyRes = decryptedKey ?? this.tryDecrypt(row.api_key_encrypted)
     let hasWebAuth: boolean
@@ -407,6 +418,8 @@ export class Repositories {
       hasWebAuth = Boolean(authRes.value || refreshRes.value)
       authDecryptFailed = authRes.failed || refreshRes.failed
     }
+    const hasSavedPassword =
+      hasSavedPasswordOverride ?? Boolean(this.tryDecrypt(row.login_password_encrypted).value)
     const needsReauth = keyRes.failed || authDecryptFailed || (!hasWebAuth && !keyRes.value)
     let failureReasons: PirtenFailureReason[] = []
     if (row.failure_reasons_json) {
@@ -446,6 +459,8 @@ export class Repositories {
       hasWebAuth,
       needsReauth,
       hasGeminiKey: Boolean(row.gemini_api_key_encrypted),
+      loginEmail: row.login_email === null || row.login_email === undefined ? null : String(row.login_email),
+      hasSavedPassword,
       pirtenUserId: row.pirten_user_id === null || row.pirten_user_id === undefined ? null : String(row.pirten_user_id),
       strategyMode: (row.strategy_mode ? String(row.strategy_mode) : 'manual') as StrategyMode,
       strategyNote: row.strategy_note === null || row.strategy_note === undefined ? null : String(row.strategy_note),

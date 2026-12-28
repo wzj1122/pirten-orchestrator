@@ -201,7 +201,9 @@ export class AppDatabase {
       ['last_synced_at', 'INTEGER'],
       ['magpie_provider_id', 'TEXT'],
       ['magpie_synced_at', 'INTEGER'],
-      ['gemini_api_key_encrypted', 'TEXT']
+      ['gemini_api_key_encrypted', 'TEXT'],
+      ['login_email', 'TEXT'],
+      ['login_password_encrypted', 'TEXT']
     ]
     for (const [colName, colDef] of accountAdditions) {
       if (!existingCols.has(colName)) {

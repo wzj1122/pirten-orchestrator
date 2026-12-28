@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url)
 const DB_FILENAME = 'pirten-orchestrator.sqlite'
 const SECRET_KEY_FILENAME = '.local-secret.key'
 const SENTINEL_FILENAME = '.legacy-electron-migrated'
-const COPY_DIRS = ['dsh-home', 'Partitions'] as const
+const COPY_DIRS = ['dsh-home'] as const
 const USER_DATA_TABLES = [
   'accounts',
   'supervisor_profiles',

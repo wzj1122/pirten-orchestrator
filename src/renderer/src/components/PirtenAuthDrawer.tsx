@@ -9,6 +9,7 @@ interface PirtenAuthDrawerProps {
   initialMode: 'login' | 'register'
   accountId?: string
   initialEmail?: string
+  hasSavedPassword?: boolean
   onClose: () => void
   onSuccess: (note: string) => void
 }
@@ -18,6 +19,7 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
   initialMode,
   accountId,
   initialEmail,
+  hasSavedPassword,
   onClose,
   onSuccess
 }) => {
@@ -30,6 +32,7 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [useSavedPassword, setUseSavedPassword] = useState(false)
   const [verifyCode, setVerifyCode] = useState('')
   const [birthYm, setBirthYm] = useState('')
   const [consentAuthorized, setConsentAuthorized] = useState(false)
@@ -43,9 +46,10 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
     if (open) {
       setEmail(initialEmail ?? '')
       setPassword('')
+      setUseSavedPassword(Boolean(accountId && hasSavedPassword))
       setVerifyCode('')
     }
-  }, [initialMode, initialEmail, open])
+  }, [initialMode, initialEmail, accountId, hasSavedPassword, open])
 
   useEffect(() => {
     if (!open) return
@@ -96,15 +100,16 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
 
   const handleLogin = async () => {
     setErrorText(null)
-    if (!email.trim() || !password) {
-      setErrorText('请填写邮箱和密码。')
+    if (!email.trim() || (!useSavedPassword && !password)) {
+      setErrorText(useSavedPassword ? '请填写邮箱。' : '请填写邮箱和密码。')
       return
     }
     setSubmitting(true)
     try {
       const res = await window.pirtenApi.directLoginPirten({
         email: email.trim(),
-        password,
+        password: useSavedPassword ? undefined : password,
+        useSavedPassword,
         turnstileToken: turnstileToken || undefined,
         accountId
       })
@@ -231,12 +236,48 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
             />
           </Form.Item>
           <Form.Item label="密码" required>
-            <Input.Password
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="请输入密码"
-              autoComplete="current-password"
-            />
+            {useSavedPassword ? (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border-subtle, #27272a)',
+                  background: 'var(--bg-elevated, #18181b)',
+                  fontSize: 12.5,
+                  color: 'var(--text-secondary, #a1a1aa)'
+                }}
+              >
+                <span>已加密保存密码，完成人机验证后即可直接登录</span>
+                <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setUseSavedPassword(false)}>
+                  修改密码
+                </Button>
+              </div>
+            ) : (
+              <div>
+                <Input.Password
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="请输入密码"
+                  autoComplete="current-password"
+                />
+                {accountId && hasSavedPassword && (
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0, marginTop: 4 }}
+                    onClick={() => {
+                      setPassword('')
+                      setUseSavedPassword(true)
+                    }}
+                  >
+                    使用已保存密码
+                  </Button>
+                )}
+              </div>
+            )}
           </Form.Item>
 
           {publicSettings?.turnstileEnabled && (
@@ -246,7 +287,7 @@ export const PirtenAuthDrawer: React.FC<PirtenAuthDrawerProps> = ({
           )}
 
           <Button type="primary" htmlType="submit" block loading={submitting}>
-            登录并自动同步 API Key 与策略
+            {useSavedPassword ? '使用已存密码登录并同步' : '登录并自动同步 API Key 与策略'}
           </Button>
           <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12 }}>
             全程在软件内直连 Pirten 接口，不打开外部网页；登录成功后自动抓取完整 API Key、通过率与并发限制并应用对应策略。
