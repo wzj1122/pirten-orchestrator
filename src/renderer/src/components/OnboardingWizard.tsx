@@ -71,6 +71,12 @@ const CLI_CHOICES: Array<{
     name: 'OpenCode',
     pkg: 'opencode-ai',
     desc: '开源多模型 CLI，支持 --format json、隔离 opencode.json 配置与会话续接。'
+  },
+  {
+    type: 'gemini-cli',
+    name: 'Gemini CLI',
+    pkg: '@google/gemini-cli',
+    desc: '官方 Gemini CLI，原生 /v1beta 协议与 stream-json 输出，用于调用 Pirten Gemini 4 Neon 模型。'
   }
 ]
 
@@ -434,7 +440,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               {/* Pick 1 of 3 Coding CLIs */}
               <div>
                 <div className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span>选择要安装的编程 CLI（三选一，后续可在「环境与设置」随时增装或切换）</span>
+                  <span>选择要安装的编程 CLI（四选一，后续可在「环境与设置」随时增装或切换）</span>
                 </div>
                 <div className="engine-grid">
                   {CLI_CHOICES.map((item) => {

@@ -291,7 +291,10 @@ export default function App() {
               settings={snapshot.settings}
               envCheck={envCheck}
               installingCli={installingCli}
-              onInstallCli={(c) => void handleInstallCli(c)}
+              onInstallCli={(c) => {
+                setTab('settings')
+                void handleInstallCli(c)
+              }}
               onRefresh={() => void window.pirtenApi.getSnapshot().then(setSnapshot)}
             />
           ) : tab === 'quality' ? (

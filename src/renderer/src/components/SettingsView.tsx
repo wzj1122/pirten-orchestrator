@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Button, Input, InputNumber, Select, Space, Switch, Tag, message } from 'antd'
 import { Compass, Gauge, RefreshCw } from 'lucide-react'
 import type {
@@ -47,6 +47,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [updateInfo, setUpdateInfo] = useState<Partial<Record<InstallTarget, CliUpdateInfo>>>({})
   const [checkingUpdates, setCheckingUpdates] = useState(false)
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null)
+  const logSectionRef = useRef<HTMLDivElement | null>(null)
+  const logBoxRef = useRef<HTMLPreElement | null>(null)
+
+  useEffect(() => {
+    if (installingCli && logSectionRef.current) {
+      logSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [installingCli])
+
+  useEffect(() => {
+    if (logBoxRef.current) {
+      logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight
+    }
+  }, [installLogs])
   const [checkingApp, setCheckingApp] = useState(false)
   const [updateProgress, setUpdateProgress] = useState<AppUpdateProgress>({ phase: 'idle' })
 
@@ -406,12 +420,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {installLogs && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div ref={logSectionRef} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>安装日志</span>
+              <Space size={8}>
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>安装日志</span>
+                {installingCli && (
+                  <Tag color="processing" style={{ margin: 0 }}>
+                    正在安装 {installingCli}…
+                  </Tag>
+                )}
+              </Space>
               <Button size="small" onClick={onClearLogs}>清空</Button>
             </div>
-            <pre className="diff-box" style={{ maxHeight: 180 }}>{installLogs}</pre>
+            <pre ref={logBoxRef} className="diff-box" style={{ maxHeight: 180 }}>{installLogs}</pre>
           </div>
         )}
       </div>

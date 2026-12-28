@@ -540,7 +540,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
         ? s.codexBinaryPath
         : selectedCli === 'claude-code'
           ? s.claudeBinaryPath
-          : s.opencodeBinaryPath
+          : selectedCli === 'gemini-cli'
+            ? s.geminiBinaryPath
+            : s.opencodeBinaryPath
 
     let cliPath = await resolveCliBinary(selectedCli, configuredCliPath)
     let cliVersion: string | null = null
@@ -583,6 +585,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       if (cliPath) {
         if (selectedCli === 'codex') patch.codexBinaryPath = cliPath
         else if (selectedCli === 'claude-code') patch.claudeBinaryPath = cliPath
+        else if (selectedCli === 'gemini-cli') patch.geminiBinaryPath = cliPath
         else patch.opencodeBinaryPath = cliPath
       }
       repos.updateSettings(patch)
