@@ -413,11 +413,24 @@ export interface AppUpdateInfo {
   downloadUrl: string | null
   notes: string
   error: string | null
+  canAutoUpdate?: boolean
+}
+
+export interface AppUpdateProgress {
+  phase: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'not-available' | 'error'
+  version?: string | null
+  percent?: number
+  bytesPerSecond?: number
+  transferred?: number
+  total?: number
+  message?: string | null
 }
 
 export interface CliUpdateInfo {
   latestVersion: string | null
   hasUpdate: boolean
+  latencyMs?: number | null
+  registryUsed?: string | null
 }
 
 export interface AppSettings {
@@ -480,9 +493,11 @@ export interface DshMessageItem {
 export interface DshStreamEvent {
   conversationId: string
   messageId: string
-  kind: 'delta' | 'thinking' | 'tool_start' | 'tool_end' | 'done' | 'error'
+  kind: 'delta' | 'thinking' | 'tool_start' | 'tool_end' | 'done' | 'error' | 'system'
   text?: string
   tool?: DshToolCallItem
+  sourceKind?: string
+  modelLabel?: string
 }
 
 export interface PirtenQualitySessionItem {
@@ -625,6 +640,7 @@ export interface MergeResult {
 }
 
 export interface AppSnapshot {
+  appVersion: string
   accounts: AccountRecord[]
   supervisorProfiles: SupervisorProfile[]
   runs: OrchestrationRun[]

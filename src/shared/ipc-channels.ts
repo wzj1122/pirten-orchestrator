@@ -59,7 +59,10 @@ export const IPC = {
   SYSTEM_CHECK_ENV: 'system:check-env',
   SYSTEM_CHECK_CLI_UPDATES: 'system:check-cli-updates',
   SYSTEM_CHECK_APP_UPDATE: 'system:check-app-update',
+  SYSTEM_DOWNLOAD_APP_UPDATE: 'system:download-app-update',
+  SYSTEM_INSTALL_APP_UPDATE: 'system:install-app-update',
   SYSTEM_OPEN_RELEASE_URL: 'system:open-release-url',
+  SYSTEM_OPEN_LOGS_DIR: 'system:open-logs-dir',
   SYSTEM_TEST_MIRRORS: 'system:test-mirrors',
   SYSTEM_INSTALL_CLI: 'system:install-cli',
   SYSTEM_AUTO_SETUP: 'system:auto-setup',
@@ -87,5 +90,6 @@ export const IPC = {
   EVENT_DSH_STATUS: 'event:dsh-status',
   EVENT_DSH_STREAM: 'event:dsh-stream',
   EVENT_WORKER_SETTLED: 'event:worker-settled',
+  EVENT_APP_UPDATE_PROGRESS: 'event:app-update-progress',
   EVENT_CLOSE_REQUESTED: 'event:close-requested'
 } as const

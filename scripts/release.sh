@@ -57,22 +57,38 @@ case "$VERSION" in *-*) PRERELEASE=true ;; *) PRERELEASE=false ;; esac  # 带 -b
 echo "==> 发布 $TAG"
 
 # ---- 构建 ----
+export ELECTRON_MIRROR="${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/}"
+export ELECTRON_BUILDER_BINARIES_MIRROR="${ELECTRON_BUILDER_BINARIES_MIRROR:-https://npmmirror.com/mirrors/electron-builder-binaries/}"
+mkdir -p "$HOME/.cache/electron" "$HOME/.cache/electron-builder"
+
 if [ "$SKIP_BUILD" -eq 0 ]; then
   rm -rf dist
   pnpm run build
-  echo "==> 本机构建 Linux (AppImage/deb/tar.gz) 与 Windows zip"
-  npx electron-builder --linux AppImage deb tar.gz --win zip --x64
-  echo "==> 容器构建 Windows 安装版/便携版与 rpm（需要 wine）"
-  podman run --rm -v "$PWD":/project:Z -w /project "$WINE_IMAGE" \
-    npx electron-builder --win nsis portable --linux rpm --x64
-  # 整理：去空格、清理中间文件、生成校验和
-  rm -rf dist/*-unpacked dist/.icon-ico dist/builder-debug.yml dist/*.blockmap
-  (cd dist && for f in Pirten\ Orchestrator-*; do mv "$f" "${f// /-}"; done)
+  echo "==> 本机构建 Linux (AppImage/deb) 与增量更新元数据"
+  npx electron-builder --linux AppImage deb --x64 --publish never
+  echo "==> 容器构建 Windows 安装版/便携版与 rpm（复用本机缓存）"
+  podman run --rm \
+    -v "$PWD":/project:Z \
+    -v "$HOME/.cache/electron":/root/.cache/electron:Z \
+    -v "$HOME/.cache/electron-builder":/root/.cache/electron-builder:Z \
+    -e ELECTRON_MIRROR -e ELECTRON_BUILDER_BINARIES_MIRROR \
+    -w /project "$WINE_IMAGE" \
+    bash -c "command -v rpmbuild >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq rpm >/dev/null); npx electron-builder --win nsis portable --linux rpm --x64 --publish never"
+  # 保留 *.blockmap 与 latest*.yml 供 electron-updater 增量更新使用
+  rm -rf dist/*-unpacked dist/.icon-ico dist/builder-debug.yml
 fi
 cd dist
 rm -f SHA256SUMS.txt
-sha256sum Pirten-* > SHA256SUMS.txt
-ASSETS=(Pirten-* SHA256SUMS.txt)
+shopt -s nullglob
+INSTALLERS=(Pirten-Orchestrator-*.exe Pirten-Orchestrator-*.AppImage Pirten-Orchestrator-*.deb Pirten-Orchestrator-*.rpm)
+sha256sum "${INSTALLERS[@]}" > SHA256SUMS.txt
+ASSETS=("${INSTALLERS[@]}" Pirten-Orchestrator-*.blockmap latest.yml latest-linux.yml SHA256SUMS.txt)
+EXISTING_ASSETS=()
+for f in "${ASSETS[@]}"; do
+  [ -f "$f" ] && EXISTING_ASSETS+=("$f")
+done
+ASSETS=("${EXISTING_ASSETS[@]}")
+shopt -u nullglob
 cd ..
 echo "==> 安装包："; ls -lh dist | tail -n +2
 
@@ -93,12 +109,14 @@ if [ -n "$OLD" ]; then
 fi
 BODY=$(node -e "console.log(JSON.stringify({tag_name:'$TAG',target_commitish:'main',name:'Pirten Orchestrator $TAG',body:process.argv[1]+'\n\n校验：SHA256SUMS.txt。Windows 安装包未签名，首次运行可能出现 SmartScreen 提示。',draft:$DRAFT,prerelease:$PRERELEASE}))" "$NOTES")
 RID=$(api -X POST "https://api.github.com/repos/$REPO/releases" -d "$BODY" | node -pe "const r=JSON.parse(require('fs').readFileSync(0));if(!r.id){console.error(JSON.stringify(r));process.exit(1)}r.id")
-echo "==> Release id=$RID，开始上传"
-for f in "${ASSETS[@]}"; do
-  code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" \
+echo "==> Release id=$RID，开始并发上传（最多 3 个同时）"
+export TOKEN REPO RID
+printf '%s\n' "${ASSETS[@]}" | xargs -P 3 -I{} bash -c '
+  f="$1"
+  code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST -H "Authorization: Bearer $TOKEN" \
     -H "Content-Type: application/octet-stream" --data-binary @"dist/$f" \
     "https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=$f")
   echo "  $f -> HTTP $code"
   [ "$code" = 201 ] || { echo "上传失败：$f" >&2; exit 1; }
-done
+' _ {}
 echo "==> 完成：https://github.com/$REPO/releases/tag/$TAG"

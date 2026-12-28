@@ -3,6 +3,7 @@ import { IPC } from '@shared/ipc-channels'
 import type {
   AccountRecord,
   AppUpdateInfo,
+  AppUpdateProgress,
   AppSettings,
   AppSnapshot,
   AutoSetupInput,
@@ -117,7 +118,11 @@ export interface PirtenApi {
   checkEnvironment(): Promise<EnvironmentCheckResult>
   checkCliUpdates(registryUrl?: string): Promise<Record<InstallTarget, CliUpdateInfo>>
   checkAppUpdate(): Promise<AppUpdateInfo>
+  downloadAppUpdate(): Promise<{ ok: boolean; error?: string }>
+  installAppUpdate(): Promise<void>
+  onAppUpdateProgress(cb: (progress: AppUpdateProgress) => void): () => void
   openReleaseUrl(url: string): Promise<boolean>
+  openLogsDir(): Promise<string>
   testMirrors(): Promise<MirrorSpeedTestResult>
   installCli(target: InstallTarget, options?: InstallOptions): Promise<CliInstallResult>
   runAutoSetup(input: AutoSetupInput): Promise<AutoSetupResult>
@@ -216,7 +221,15 @@ const api: PirtenApi = {
   checkEnvironment: () => ipcRenderer.invoke(IPC.SYSTEM_CHECK_ENV),
   checkCliUpdates: (registryUrl) => ipcRenderer.invoke(IPC.SYSTEM_CHECK_CLI_UPDATES, registryUrl),
   checkAppUpdate: () => ipcRenderer.invoke(IPC.SYSTEM_CHECK_APP_UPDATE),
+  downloadAppUpdate: () => ipcRenderer.invoke(IPC.SYSTEM_DOWNLOAD_APP_UPDATE),
+  installAppUpdate: () => ipcRenderer.invoke(IPC.SYSTEM_INSTALL_APP_UPDATE),
+  onAppUpdateProgress: (cb) => {
+    const listener = (_evt: unknown, progress: AppUpdateProgress) => cb(progress)
+    ipcRenderer.on(IPC.EVENT_APP_UPDATE_PROGRESS, listener)
+    return () => ipcRenderer.removeListener(IPC.EVENT_APP_UPDATE_PROGRESS, listener)
+  },
   openReleaseUrl: (url) => ipcRenderer.invoke(IPC.SYSTEM_OPEN_RELEASE_URL, url),
+  openLogsDir: () => ipcRenderer.invoke(IPC.SYSTEM_OPEN_LOGS_DIR),
   testMirrors: () => ipcRenderer.invoke(IPC.SYSTEM_TEST_MIRRORS),
   installCli: (target, options) => ipcRenderer.invoke(IPC.SYSTEM_INSTALL_CLI, target, options),
   runAutoSetup: (input) => ipcRenderer.invoke(IPC.SYSTEM_AUTO_SETUP, input),

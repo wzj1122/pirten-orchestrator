@@ -4,6 +4,7 @@ import { Compass, Gauge, RefreshCw } from 'lucide-react'
 import type {
   AppSettings,
   AppUpdateInfo,
+  AppUpdateProgress,
   CliType,
   CliUpdateInfo,
   EnvironmentCheckResult,
@@ -14,6 +15,7 @@ import type {
 } from '@shared/types'
 
 interface SettingsViewProps {
+  appVersion?: string
   settings: AppSettings
   envCheck: EnvironmentCheckResult | null
   installLogs: string
@@ -25,6 +27,7 @@ interface SettingsViewProps {
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
+  appVersion,
   settings,
   envCheck,
   installLogs,
@@ -34,6 +37,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onClearLogs,
   onOpenOnboarding
 }) => {
+  const isLinux = envCheck?.platform === 'linux'
+  const isWindows = envCheck?.platform === 'win32'
   const [updating, setUpdating] = useState(false)
   const [mirrorResult, setMirrorResult] = useState<MirrorSpeedTestResult | null>(null)
   const [testingMirrors, setTestingMirrors] = useState(false)
@@ -42,6 +47,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [checkingUpdates, setCheckingUpdates] = useState(false)
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null)
   const [checkingApp, setCheckingApp] = useState(false)
+  const [updateProgress, setUpdateProgress] = useState<AppUpdateProgress>({ phase: 'idle' })
 
   const runAppUpdateCheck = () => {
     setCheckingApp(true)
@@ -56,8 +62,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       .finally(() => setCheckingApp(false))
   }
 
+  const runIncrementalDownload = () => {
+    setUpdateProgress({ phase: 'checking' })
+    void window.pirtenApi
+      .downloadAppUpdate()
+      .then((res) => {
+        if (!res.ok) {
+          setUpdateProgress({ phase: 'error', message: res.error ?? '下载失败' })
+          void message.warning(res.error ?? '增量更新下载失败')
+        }
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err)
+        setUpdateProgress({ phase: 'error', message: msg })
+        void message.warning(msg)
+      })
+  }
+
   useEffect(() => {
     void window.pirtenApi.checkAppUpdate().then(setAppUpdate).catch(() => {})
+    return window.pirtenApi.onAppUpdateProgress((progress) => setUpdateProgress(progress))
   }, [])
 
   const runMirrorTest = () => {
@@ -115,7 +139,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <Space size={8} wrap>
           <strong style={{ fontSize: 13.5 }}>软件更新</strong>
           <span className="tabular" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-            当前版本 {appUpdate?.currentVersion ?? '—'}
+            当前版本 v{appUpdate?.currentVersion ?? appVersion ?? '—'}
           </span>
           {appUpdate?.hasUpdate ? (
             <Tag color="processing" style={{ margin: 0 }}>
@@ -130,7 +154,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Button size="small" icon={<RefreshCw size={12} />} loading={checkingApp} onClick={runAppUpdateCheck}>
             检查更新
           </Button>
-          {appUpdate?.hasUpdate && (
+          {appUpdate?.hasUpdate && appUpdate.canAutoUpdate && updateProgress.phase === 'downloading' && (
+            <Tag color="processing" style={{ margin: 0 }}>
+              增量下载中 {updateProgress.percent ?? 0}%
+              {typeof updateProgress.bytesPerSecond === 'number'
+                ? ` · ${(updateProgress.bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s`
+                : ''}
+            </Tag>
+          )}
+          {appUpdate?.hasUpdate && appUpdate.canAutoUpdate && updateProgress.phase === 'downloaded' ? (
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => void window.pirtenApi.installAppUpdate()}
+            >
+              重启并安装更新
+            </Button>
+          ) : appUpdate?.hasUpdate && appUpdate.canAutoUpdate && updateProgress.phase !== 'downloading' ? (
+            <>
+              <Button size="small" type="primary" onClick={runIncrementalDownload}>
+                增量下载更新
+              </Button>
+              <Button
+                size="small"
+                onClick={() => void window.pirtenApi.openReleaseUrl(appUpdate.downloadUrl ?? appUpdate.releaseUrl)}
+              >
+                浏览器下载
+              </Button>
+            </>
+          ) : appUpdate?.hasUpdate && !appUpdate.canAutoUpdate ? (
             <Button
               size="small"
               type="primary"
@@ -138,9 +190,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               下载新版本
             </Button>
-          )}
+          ) : null}
           <Button size="small" onClick={() => void window.pirtenApi.openReleaseUrl('https://github.com/wzj1122/pirten-orchestrator/releases')}>
             发布页
+          </Button>
+          <Button size="small" onClick={() => void window.pirtenApi.openLogsDir()}>
+            打开日志目录
           </Button>
         </Space>
       </div>
@@ -184,9 +239,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Tag color={envCheck?.git.available ? 'green' : 'red'} style={{ margin: 0 }}>
               Git {envCheck?.git.available ? envCheck.git.version : '未安装'}
             </Tag>
-            <Tag color={envCheck?.bwrap.available ? 'green' : 'default'} style={{ margin: 0 }}>
-              bwrap {envCheck?.bwrap.available ? '可用' : '不可用'}
-            </Tag>
+            {isLinux && (
+              <Tag color={envCheck?.bwrap.available ? 'green' : 'default'} style={{ margin: 0 }}>
+                bwrap {envCheck?.bwrap.available ? '可用' : '不可用'}
+              </Tag>
+            )}
+            {isWindows && (
+              <Tag color="geekblue" style={{ margin: 0 }}>
+                Worktree + Env 隔离
+              </Tag>
+            )}
           </Space>
         </div>
 
@@ -238,6 +300,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <div className="tabular" style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   版本：{envCheck?.dsh.version ?? '—'}
+                </div>
+                <div className="tabular" style={{ fontSize: 11.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  最新：{dshInfo?.latestVersion ? `v${dshInfo.latestVersion}` : '—'} · 最近延时：{typeof dshInfo?.latencyMs === 'number' ? `${dshInfo.latencyMs}ms` : checkingUpdates ? '测速中…' : '—'}
                 </div>
                 <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', wordBreak: 'break-all', minHeight: 30 }}>
                   {envCheck?.dsh.path ?? '未找到 dsh 可执行文件'}
@@ -300,6 +365,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <div className="tabular" style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   版本：{info?.version ?? '—'}
+                </div>
+                <div className="tabular" style={{ fontSize: 11.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  最新：{upd?.latestVersion ? `v${upd.latestVersion}` : '—'} · 最近延时：{typeof upd?.latencyMs === 'number' ? `${upd.latencyMs}ms` : checkingUpdates ? '测速中…' : '—'}
                 </div>
                 <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', wordBreak: 'break-all', minHeight: 30 }}>
                   {info?.path ?? '未找到路径'}
@@ -388,21 +456,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
           <div>
-            <div className="field-label">默认思考强度</div>
-            <Select
-              style={{ width: '100%' }}
-              value={settings.defaultReasoningEffort ?? 'high'}
-              onChange={(v) => void update({ defaultReasoningEffort: v })}
-              options={[
-                { value: 'low', label: 'low' },
-                { value: 'medium', label: 'medium' },
-                { value: 'high', label: 'high' },
-                { value: 'xhigh', label: 'xhigh' },
-                { value: 'persistent', label: 'persistent' }
-              ]}
-            />
-          </div>
-          <div>
             <div className="field-label">关闭主窗口时</div>
             <Select
               style={{ width: '100%' }}
@@ -438,15 +491,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               自动同步并经由 Magpie 编号供应商调用子 Agent（启动时自动同步）
             </span>
           </Space>
-          <Space>
-            <Switch
-              size="small"
-              loading={updating}
-              checked={settings.enableBwrapOnLinux}
-              onChange={(checked) => void update({ enableBwrapOnLinux: checked })}
-            />
-            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Linux 下启用 bwrap 沙箱隔离</span>
-          </Space>
+          {isLinux && (
+            <Space>
+              <Switch
+                size="small"
+                loading={updating}
+                checked={settings.enableBwrapOnLinux}
+                onChange={(checked) => void update({ enableBwrapOnLinux: checked })}
+              />
+              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Linux 下启用 bwrap 沙箱隔离</span>
+            </Space>
+          )}
           <Space>
             <Switch
               size="small"

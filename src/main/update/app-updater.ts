@@ -1,8 +1,105 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { app, shell } from 'electron'
-import type { AppUpdateInfo } from '@shared/types'
+import { autoUpdater } from 'electron-updater'
+import type { AppUpdateInfo, AppUpdateProgress } from '@shared/types'
+import { appLog } from '../utils/logger'
 
 const REPO = 'wzj1122/pirten-orchestrator'
 const RELEASES_URL = `https://github.com/${REPO}/releases`
+
+let autoUpdaterInitialized = false
+
+/** 开发模式下 Electron 的 app.getVersion() 会返回 Electron 自身版本号，因此优先读取项目 package.json。 */
+export function getAppVersion(): string {
+  if (app.isPackaged) {
+    return app.getVersion()
+  }
+  const candidates = [
+    path.resolve(__dirname, '../../package.json'),
+    path.join(app.getAppPath(), 'package.json')
+  ]
+  for (const pkgPath of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: unknown }
+      if (typeof parsed.version === 'string' && parsed.version.trim()) {
+        return parsed.version.trim()
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return app.getVersion()
+}
+
+/** 仅打包后的 Windows Setup（非 portable）与 Linux AppImage 支持应用内增量更新。 */
+export function canUseAutoUpdater(): boolean {
+  if (!app.isPackaged) return false
+  if (process.platform === 'win32') return !process.env.PORTABLE_EXECUTABLE_DIR
+  if (process.platform === 'linux') return Boolean(process.env.APPIMAGE)
+  return false
+}
+
+export function initAutoUpdater(onProgress: (progress: AppUpdateProgress) => void): void {
+  if (autoUpdaterInitialized || !canUseAutoUpdater()) return
+  autoUpdaterInitialized = true
+
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.allowPrerelease = getAppVersion().includes('-')
+
+  autoUpdater.on('checking-for-update', () => {
+    onProgress({ phase: 'checking' })
+  })
+  autoUpdater.on('update-available', (info) => {
+    appLog('INFO', 'updater', `update available: ${info.version}`)
+    onProgress({ phase: 'available', version: info.version })
+  })
+  autoUpdater.on('update-not-available', (info) => {
+    onProgress({ phase: 'not-available', version: info.version })
+  })
+  autoUpdater.on('download-progress', (p) => {
+    onProgress({
+      phase: 'downloading',
+      percent: Math.round(p.percent),
+      bytesPerSecond: p.bytesPerSecond,
+      transferred: p.transferred,
+      total: p.total
+    })
+  })
+  autoUpdater.on('update-downloaded', (info) => {
+    appLog('INFO', 'updater', `update downloaded: ${info.version}`)
+    onProgress({ phase: 'downloaded', version: info.version, percent: 100 })
+  })
+  autoUpdater.on('error', (err) => {
+    const msg = err instanceof Error ? err.message : String(err)
+    appLog('ERROR', 'updater', msg)
+    onProgress({ phase: 'error', message: msg })
+  })
+}
+
+export async function downloadAppUpdate(): Promise<{ ok: boolean; error?: string }> {
+  if (!canUseAutoUpdater()) {
+    return {
+      ok: false,
+      error: '当前运行形态不支持应用内增量更新，请通过浏览器下载安装包。'
+    }
+  }
+  try {
+    await autoUpdater.checkForUpdates()
+    await autoUpdater.downloadUpdate()
+    return { ok: true }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    appLog('ERROR', 'updater', `downloadAppUpdate failed: ${msg}`)
+    return { ok: false, error: msg }
+  }
+}
+
+export function installAppUpdate(): void {
+  if (!canUseAutoUpdater()) return
+  autoUpdater.quitAndInstall(false, true)
+}
 
 interface Parsed {
   core: number[]
@@ -74,7 +171,7 @@ function pickAsset(assets: GithubAsset[]): string | null {
 }
 
 export async function checkAppUpdate(): Promise<AppUpdateInfo> {
-  const current = app.getVersion()
+  const current = getAppVersion()
   const base: AppUpdateInfo = {
     currentVersion: current,
     latestVersion: null,
@@ -83,7 +180,8 @@ export async function checkAppUpdate(): Promise<AppUpdateInfo> {
     releaseUrl: RELEASES_URL,
     downloadUrl: null,
     notes: '',
-    error: null
+    error: null,
+    canAutoUpdate: canUseAutoUpdater()
   }
   try {
     const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=10`, {

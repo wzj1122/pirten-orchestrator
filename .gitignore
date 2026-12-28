@@ -24,3 +24,4 @@ src/shared/pirten-rules.ts
 # internal docs / tests of withheld code
 MAINTENANCE.md
 tests/
+promo-video/

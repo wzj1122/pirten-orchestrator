@@ -18,6 +18,7 @@ import {
   getManagedRuntimeBinDirs,
   probeNpmRegistries
 } from './runtime-bootstrap'
+import { pickWindowsExecutableFromWhere, resolveWinSpawnSpec } from '../utils/win-spawn'
 
 const execFileAsync = promisify(execFile)
 
@@ -130,12 +131,15 @@ export async function resolveCliBinary(
     const { stdout } = await execFileAsync(lookupCmd, [raw], {
       windowsHide: true
     })
-    const first = stdout
-      .toString()
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find(Boolean)
-    if (first && isExecutableFile(first)) {
+    const out = stdout.toString()
+    const first =
+      process.platform === 'win32'
+        ? pickWindowsExecutableFromWhere(out, isExecutableFile)
+        : out
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => Boolean(l) && isExecutableFile(l)) ?? null
+    if (first) {
       return first
     }
   } catch {
@@ -160,8 +164,10 @@ export async function resolveCliBinary(
  * Checks version output of a resolved CLI binary.
  */
 export async function probeCliVersion(binaryPath: string): Promise<string> {
-  const { stdout, stderr } = await execFileAsync(binaryPath, ['--version'], {
-    shell: process.platform === 'win32',
+  const spec = resolveWinSpawnSpec(binaryPath, ['--version'])
+  const { stdout, stderr } = await execFileAsync(spec.command, spec.args, {
+    shell: spec.shell,
+    windowsVerbatimArguments: spec.windowsVerbatimArguments,
     windowsHide: true,
     timeout: 15_000
   })
@@ -243,8 +249,10 @@ export async function resolveNpmInfo(): Promise<{
   try {
     const npmBin =
       process.platform === 'win32' ? 'npm.cmd' : (await findNpmOnPosix()) ?? 'npm'
-    const { stdout, stderr } = await execFileAsync(npmBin, ['--version'], {
-      shell: process.platform === 'win32',
+    const npmSpec = resolveWinSpawnSpec(npmBin, ['--version'])
+    const { stdout, stderr } = await execFileAsync(npmSpec.command, npmSpec.args, {
+      shell: npmSpec.shell,
+      windowsVerbatimArguments: npmSpec.windowsVerbatimArguments,
       windowsHide: true,
       timeout: 8_000,
       env: getEnrichedEnv()
@@ -276,12 +284,15 @@ export async function resolveDshCliBinary(): Promise<string | null> {
       windowsHide: true,
       env: getEnrichedEnv()
     })
-    const first = stdout
-      .toString()
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find(Boolean)
-    if (first && isExecutableFile(first)) return first
+    const out = stdout.toString()
+    const first =
+      process.platform === 'win32'
+        ? pickWindowsExecutableFromWhere(out, isExecutableFile)
+        : out
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => Boolean(l) && isExecutableFile(l)) ?? null
+    if (first) return first
   } catch {
     // Fall through to common dir scan
   }
@@ -307,8 +318,10 @@ function runNpmInstall(
   }
   return new Promise((resolve) => {
     let stderrText = ''
-    const child = spawn(npmBin, args, {
-      shell: process.platform === 'win32',
+    const npmSpec = resolveWinSpawnSpec(npmBin, args)
+    const child = spawn(npmSpec.command, npmSpec.args, {
+      shell: npmSpec.shell,
+      windowsVerbatimArguments: npmSpec.windowsVerbatimArguments,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       env
@@ -550,12 +563,13 @@ export function compareSemver(currentRaw: string | null, latestRaw: string | nul
 async function fetchLatestPkgVersion(
   pkg: string,
   registries: string[]
-): Promise<string | null> {
+): Promise<{ version: string | null; latencyMs: number | null; registryUsed: string | null }> {
   const encoded = encodeURIComponent(pkg).replace(/^%40/, '@').replace(/%2F/gi, '%2f')
   for (const reg of registries) {
     const cleanReg = reg.replace(/\/+$/, '')
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), 4000)
+    const t0 = Date.now()
     try {
       const res = await fetch(`${cleanReg}/${encoded}/latest`, {
         signal: ctrl.signal,
@@ -564,7 +578,11 @@ async function fetchLatestPkgVersion(
       if (!res.ok) continue
       const data = (await res.json()) as { version?: unknown }
       if (typeof data.version === 'string' && data.version.trim()) {
-        return data.version.trim()
+        return {
+          version: data.version.trim(),
+          latencyMs: Date.now() - t0,
+          registryUsed: cleanReg
+        }
       }
     } catch {
       continue
@@ -572,11 +590,11 @@ async function fetchLatestPkgVersion(
       clearTimeout(timer)
     }
   }
-  return null
+  return { version: null, latencyMs: null, registryUsed: null }
 }
 
 /**
- * Checks npm registry `latest` versions for DSH and all supported CLIs in parallel.
+ * Checks npm registry `latest` versions and recent latency for DSH and all supported CLIs in parallel.
  */
 export async function checkAllCliUpdates(
   installedVersions: Partial<Record<InstallTarget, string | null>>,
@@ -602,15 +620,14 @@ export async function checkAllCliUpdates(
   const entries = await Promise.all(
     targets.map(async ([target, pkg]) => {
       const curVer = installedVersions[target] ?? null
-      if (!curVer) {
-        return [target, { latestVersion: null, hasUpdate: false }] as const
-      }
-      const latestVersion = await fetchLatestPkgVersion(pkg, registries)
+      const meta = await fetchLatestPkgVersion(pkg, registries)
       return [
         target,
         {
-          latestVersion,
-          hasUpdate: compareSemver(curVer, latestVersion)
+          latestVersion: meta.version,
+          hasUpdate: curVer ? compareSemver(curVer, meta.version) : false,
+          latencyMs: meta.latencyMs,
+          registryUsed: meta.registryUsed
         }
       ] as const
     })

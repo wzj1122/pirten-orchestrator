@@ -17,13 +17,22 @@ files:
   - node_modules/sql.js/dist/sql-wasm.wasm
 asarUnpack:
   - node_modules/sql.js/dist/sql-wasm.wasm
+publish:
+  - provider: github
+    owner: wzj1122
+    repo: pirten-orchestrator
+    releaseType: release
+artifactName: Pirten-Orchestrator-${version}-${os}-${arch}.${ext}
 linux:
   icon: build/icon.png
+  syncDesktopName: true
+  desktop:
+    entry:
+      StartupWMClass: pirten-orchestrator
   target:
     - AppImage
     - deb
     - rpm
-    - tar.gz
   maintainer: wzj1122 <76892511+wzj1122@users.noreply.github.com>
   category: Development
 win:
@@ -31,13 +40,11 @@ win:
   target:
     - nsis
     - portable
-    - zip
   executableName: PirtenOrchestrator
   signAndEditExecutable: false
 nsis:
-  artifactName: ${productName}-${version}-win-x64-Setup.${ext}
+  artifactName: Pirten-Orchestrator-${version}-win-x64-Setup.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
-artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 portable:
-  artifactName: ${productName}-${version}-win-x64-portable.${ext}
+  artifactName: Pirten-Orchestrator-${version}-win-x64-portable.${ext}

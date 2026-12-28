@@ -187,7 +187,7 @@ export default function App() {
 
   return (
     <div className="app-frame">
-      <TitleBar activeWorkers={activeWorkers} totalCapacity={totalCapacity} />
+      <TitleBar appVersion={snapshot?.appVersion} activeWorkers={activeWorkers} totalCapacity={totalCapacity} />
 
       {showOnboarding && snapshot ? (
         <OnboardingWizard
@@ -312,6 +312,7 @@ export default function App() {
             />
           ) : (
             <SettingsView
+              appVersion={snapshot.appVersion}
               settings={snapshot.settings}
               envCheck={envCheck}
               installLogs={installLogs}

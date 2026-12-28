@@ -115,8 +115,49 @@ interface SystemNoticeView {
   isMarkdown: boolean
 }
 
+const CONTEXT_KIND_LABELS: Record<string, { label: string; kind: 'compact' | 'context'; isMarkdown?: boolean }> = {
+  'compact-checkpoint': { label: '上下文已自动压缩（点击查看接手摘要）', kind: 'compact', isMarkdown: true },
+  compaction: { label: '上下文压缩状态', kind: 'compact' },
+  'agent-instructions': { label: '已注入工作区规则（AGENTS.md）', kind: 'context' },
+  'runtime-context': { label: '已同步运行环境与权限上下文', kind: 'context' },
+  'working-directory-context': { label: '已同步当前工作目录上下文', kind: 'context' },
+  'time-context': { label: '时间上下文', kind: 'context' },
+  'skill-catalog': { label: '已加载技能目录', kind: 'context' },
+  'skill-invocation': { label: '已调用技能上下文', kind: 'context' },
+  'session-reference': { label: '已注入会话引用上下文', kind: 'context' },
+  'latest-reminder': { label: '系统过程提醒', kind: 'context' },
+  'repeat-tool-reminder': { label: '重复工具调用提醒', kind: 'context' },
+  'developer-message': { label: '系统开发者指令', kind: 'context' },
+  'request-context': { label: '请求上下文与模型信息', kind: 'context' },
+  'llm-retry': { label: '模型调用重试', kind: 'context' },
+  command: { label: '执行斜杠命令', kind: 'context' },
+  'turn-max-tokens': { label: '本轮输出达到 Token 上限', kind: 'context' }
+}
+
 function classifySystemNotice(msg: DshMessageItem): SystemNoticeView | null {
   const raw = (msg.content ?? '').trim()
+  const tagged = raw.match(/^\[dsh-context:([^\]]+)\]\n?([\s\S]*)$/i)
+  if (tagged) {
+    const sourceKind = tagged[1].trim()
+    const body = tagged[2].trim()
+    const meta = CONTEXT_KIND_LABELS[sourceKind]
+    if (sourceKind === 'time-context') {
+      const tsMatch = body.match(/(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/)
+      return {
+        kind: 'context',
+        label: tsMatch ? `时间上下文 · ${tsMatch[1]} ${tsMatch[2]}` : '时间上下文',
+        body,
+        isMarkdown: false
+      }
+    }
+    return {
+      kind: meta?.kind ?? 'context',
+      label: meta?.label ?? `系统上下文注入（${sourceKind}）`,
+      body,
+      isMarkdown: Boolean(meta?.isMarkdown)
+    }
+  }
+
   const looksInjected =
     msg.role === 'system' ||
     raw.startsWith('<system-reminder>') ||
@@ -349,6 +390,31 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     const offStatus = window.pirtenApi.onDshStatus((next) => setDshState(next))
     const offStream = window.pirtenApi.onDshStream((evt) => {
       if (evt.conversationId !== activeConvIdRef.current) return
+      if (evt.kind === 'system') {
+        if (evt.modelLabel) {
+          setConversations((prev) =>
+            prev.map((c) => (c.id === evt.conversationId ? { ...c, modelLabel: evt.modelLabel! } : c))
+          )
+        }
+        setMessages((prev) => {
+          if (evt.sourceKind === 'request-context' && !evt.text) return prev
+          if (prev.some((m) => m.id === evt.messageId)) return prev
+          return [
+            ...prev,
+            {
+              id: evt.messageId,
+              conversationId: evt.conversationId,
+              role: 'system',
+              content: evt.text ?? '',
+              thinking: null,
+              toolCalls: [],
+              status: 'done',
+              createdAt: Date.now()
+            }
+          ]
+        })
+        return
+      }
       setMessages((prev) => {
         const idx = prev.findIndex((m) => m.id === evt.messageId)
         if (idx >= 0) {

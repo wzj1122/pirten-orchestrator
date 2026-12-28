@@ -4,6 +4,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { stripProviderPrefix } from '@shared/pirten-rules'
 import { buildWorkerEnv } from '../security/env-sanitizer'
+import { resolveWinSpawnSpec } from '../utils/win-spawn'
 import { probeCliVersion, resolveCliBinary } from './cli-installer'
 import type {
   AdapterEnvCheck,
@@ -260,11 +261,11 @@ export class GeminiCliAdapter implements CliAdapter {
 
     let command = bin
     let args = baseArgs
-    let useShell = process.platform === 'win32'
+    let useShell = false
+    let windowsVerbatimArguments: boolean | undefined
 
     if (options.enableBwrapOnLinux && process.platform === 'linux') {
       command = 'bwrap'
-      useShell = false
       args = [
         '--ro-bind',
         '/',
@@ -286,6 +287,12 @@ export class GeminiCliAdapter implements CliAdapter {
         bin,
         ...baseArgs
       ]
+    } else if (process.platform === 'win32') {
+      const spec = resolveWinSpawnSpec(bin, baseArgs)
+      command = spec.command
+      args = spec.args
+      useShell = spec.shell
+      windowsVerbatimArguments = spec.windowsVerbatimArguments
     }
 
     const env = buildWorkerEnv(options.preparedHome.envOverrides)
@@ -295,6 +302,7 @@ export class GeminiCliAdapter implements CliAdapter {
         cwd: options.worktreePath,
         env,
         shell: useShell,
+        windowsVerbatimArguments,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
       })

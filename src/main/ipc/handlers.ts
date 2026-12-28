@@ -1,8 +1,9 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { IPC } from '@shared/ipc-channels'
 import type {
   AppSettings,
   AppSnapshot,
+  AppUpdateProgress,
   AutoSetupInput,
   AutoSetupResult,
   CliInstallLogEvent,
@@ -38,7 +39,14 @@ import {
   probeNpmRegistries
 } from '../adapters/runtime-bootstrap'
 import { AdapterRegistry } from '../adapters/registry'
-import { checkAppUpdate, openReleaseUrl } from '../update/app-updater'
+import {
+  checkAppUpdate,
+  downloadAppUpdate,
+  getAppVersion,
+  installAppUpdate,
+  openReleaseUrl
+} from '../update/app-updater'
+import { getLogsDir } from '../utils/logger'
 import { Repositories } from '../db/repositories'
 import { DshRuntimeManager } from '../dsh/dsh-runtime'
 import { WorktreeManager } from '../git/worktree-manager'
@@ -75,6 +83,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   const { repos, adapters, worktrees, engine, dshRuntime } = deps
 
   const buildSnapshot = (): AppSnapshot => ({
+    appVersion: getAppVersion(),
     accounts: repos.listAccounts(engine.accountPool.getActiveCounts()),
     supervisorProfiles: repos.listSupervisorProfiles(),
     runs: repos.listRuns(),
@@ -386,7 +395,21 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     })
   })
   ipcMain.handle(IPC.SYSTEM_CHECK_APP_UPDATE, () => checkAppUpdate())
+  ipcMain.handle(IPC.SYSTEM_DOWNLOAD_APP_UPDATE, () => downloadAppUpdate())
+  ipcMain.handle(IPC.SYSTEM_INSTALL_APP_UPDATE, () => installAppUpdate())
   ipcMain.handle(IPC.SYSTEM_OPEN_RELEASE_URL, (_evt, url: string) => openReleaseUrl(url))
+  ipcMain.handle(IPC.SYSTEM_OPEN_LOGS_DIR, async () => {
+    const dir = getLogsDir()
+    if (!dir) return ''
+    try {
+      const fs = await import('node:fs')
+      fs.mkdirSync(dir, { recursive: true })
+    } catch {
+      // ignore
+    }
+    await shell.openPath(dir)
+    return dir
+  })
   ipcMain.handle(IPC.SYSTEM_CHECK_CLI_UPDATES, async (_evt, registryUrl?: string) => {
     const s = repos.getSettings()
     const env = await adapters.checkEnvironment({
@@ -672,6 +695,14 @@ export function broadcastDshStatus(state: DshRuntimeState): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send(IPC.EVENT_DSH_STATUS, state)
+    }
+  }
+}
+
+export function broadcastAppUpdateProgress(progress: AppUpdateProgress): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(IPC.EVENT_APP_UPDATE_PROGRESS, progress)
     }
   }
 }

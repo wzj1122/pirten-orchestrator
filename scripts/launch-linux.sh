@@ -11,5 +11,5 @@ export PATH="/home/wzj/.nvm/versions/node/v24.21.0/bin:/mnt/common/rea/.npm-glob
 {
   echo "=== Launch at $(date -Iseconds) ==="
   cd "$APP_DIR"
-  exec "$APP_DIR/node_modules/.bin/electron" --gtk-version=3 "$APP_DIR/out/main/index.js" "$@"
+  exec "$APP_DIR/node_modules/.bin/electron" --gtk-version=3 --class=pirten-orchestrator "$APP_DIR" "$@"
 } >>"$LOG_FILE" 2>&1

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { Alert, Button, Empty, Segmented, Space, Tag, Tooltip, message } from 'antd'
+import { Alert, Button, Empty, Segmented, Select, Space, Tag, Tooltip, message } from 'antd'
 import { CheckCircle2, Cpu, Download, RefreshCw, Zap } from 'lucide-react'
 import { resolveModelRouting } from '@shared/pirten-rules'
 import type {
@@ -191,6 +191,45 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
       {error && (
         <Alert type="error" showIcon title="拉取可用模型状态失败" description={error} />
       )}
+
+      <div
+        className="panel-surface"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          flexWrap: 'wrap',
+          padding: '12px 16px'
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <strong style={{ fontSize: 13.5 }}>默认思考强度</strong>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            新建子 Agent 任务默认使用的推理强度，与模型搭配生效
+          </span>
+        </div>
+        <Select
+          style={{ minWidth: 160 }}
+          value={settings.defaultReasoningEffort ?? 'high'}
+          onChange={(v) => {
+            void window.pirtenApi
+              .updateSettings({ defaultReasoningEffort: v })
+              .then(() => {
+                onRefresh()
+                message.success(`默认思考强度已设为 ${v}`)
+              })
+              .catch((err) => message.error(err instanceof Error ? err.message : String(err)))
+          }}
+          options={[
+            { value: 'low', label: 'low（快速）' },
+            { value: 'medium', label: 'medium（均衡）' },
+            { value: 'high', label: 'high（推荐）' },
+            { value: 'xhigh', label: 'xhigh（深度）' },
+            { value: 'persistent', label: 'persistent（持续）' }
+          ]}
+        />
+      </div>
 
       {!snapshot && !error ? (
         <div className="panel-surface" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>

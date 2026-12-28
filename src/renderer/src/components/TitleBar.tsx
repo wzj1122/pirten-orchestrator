@@ -3,11 +3,12 @@ import { Minus, Square, Copy, X } from 'lucide-react'
 import appIcon from '../assets/app-icon.png'
 
 interface TitleBarProps {
+  appVersion?: string
   activeWorkers: number
   totalCapacity: number
 }
 
-export const TitleBar: React.FC<TitleBarProps> = ({ activeWorkers, totalCapacity }) => {
+export const TitleBar: React.FC<TitleBarProps> = ({ appVersion, activeWorkers, totalCapacity }) => {
   const [maximized, setMaximized] = useState(false)
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ activeWorkers, totalCapacity
           style={{ borderRadius: 5, display: 'block' }}
         />
         <span>Pirten Orchestrator</span>
-        <span className="titlebar-badge">v0.11</span>
+        <span className="titlebar-badge">v{appVersion || '0.1.1-beta.1'}</span>
       </div>
 
       <div className="titlebar-center">

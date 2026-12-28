@@ -10,6 +10,7 @@ import { Repositories } from './db/repositories'
 import { DshRuntimeManager } from './dsh/dsh-runtime'
 import { WorktreeManager } from './git/worktree-manager'
 import {
+  broadcastAppUpdateProgress,
   broadcastDshStatus,
   broadcastSessionEvent,
   broadcastState,
@@ -20,6 +21,8 @@ import { AccountPool } from './orchestrator/account-pool'
 import { OrchestratorEngine } from './orchestrator/orchestrator-engine'
 import { SecretStore, setSafeStorage } from './security/secret-store'
 import { syncAccountsToMagpie } from './supervisor/magpie-detector'
+import { getAppVersion, initAutoUpdater } from './update/app-updater'
+import { appLog, initAppLogger } from './utils/logger'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -115,6 +118,8 @@ async function bootstrap(): Promise<void> {
   setSafeStorage(safeStorage)
 
   const userDataDir = app.getPath('userData')
+  initAppLogger(userDataDir, { appVersion: getAppVersion() })
+  initAutoUpdater((progress) => broadcastAppUpdateProgress(progress))
   setManagedRuntimeRoot(path.join(userDataDir, 'runtime'))
   prependManagedRuntimeToProcessPath()
   const dbPath = path.join(userDataDir, 'pirten-orchestrator.sqlite')
@@ -140,6 +145,7 @@ async function bootstrap(): Promise<void> {
       onStateChanged: () => {
         refreshTrayMenu()
         broadcastState({
+          appVersion: getAppVersion(),
           accounts: repos.listAccounts(accountPool.getActiveCounts()),
           supervisorProfiles: repos.listSupervisorProfiles(),
           runs: repos.listRuns(),
@@ -187,7 +193,14 @@ async function bootstrap(): Promise<void> {
     })
   )
   dshRef = dshRuntime
-  dshRuntime.onStatusChange((state) => broadcastDshStatus(state))
+  dshRuntime.onStatusChange((state) => {
+    appLog(
+      state.status === 'error' ? 'ERROR' : 'INFO',
+      'dsh',
+      `status=${state.status} mcpPort=${state.mcpPort ?? 'none'}${state.error ? ` error=${state.error}` : ''}`
+    )
+    broadcastDshStatus(state)
+  })
   dshRuntime.onStreamEvent((evt) => {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {
@@ -210,6 +223,7 @@ async function bootstrap(): Promise<void> {
     void syncAccountsToMagpie(repos)
       .then(() => {
         broadcastState({
+          appVersion: getAppVersion(),
           accounts: repos.listAccounts(accountPool.getActiveCounts()),
           supervisorProfiles: repos.listSupervisorProfiles(),
           runs: repos.listRuns(),
@@ -245,6 +259,10 @@ function createWindow(): void {
       sandbox: false,
       webviewTag: true
     }
+  })
+
+  mainWindow.webContents.on('render-process-gone', (_evt, details) => {
+    appLog('ERROR', 'renderer', `render-process-gone reason=${details.reason} exitCode=${details.exitCode}`)
   })
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -304,6 +322,7 @@ ipcMain.handle(
         closeBehaviorPrompted: true
       })
       broadcastState({
+        appVersion: getAppVersion(),
         accounts: reposRef.listAccounts(engineRef?.accountPool.getActiveCounts() ?? new Map()),
         supervisorProfiles: reposRef.listSupervisorProfiles(),
         runs: reposRef.listRuns(),
