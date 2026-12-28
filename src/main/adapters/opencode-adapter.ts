@@ -37,7 +37,7 @@ function detectRateOrLimitFlags(text: string): {
  * Generates an isolated OpenCode config (`opencode.json`) wired to a Pirten account.
  * Automatically picks the compliant SDK & protocol for the target model:
  * - Gemini (`gemini-*`): `@ai-sdk/google` + `/v1beta` (required by Pirten Gemini 4 Neon group).
- * - OpenAI/GPT (`gpt-*`): `@ai-sdk/openai-compatible` + `/v1`.
+ * - OpenAI/GPT (`gpt-*`): `@ai-sdk/openai` + `/v1` (uses OpenAI Responses `/v1/responses`, required by Pirten).
  */
 export function buildOpenCodeConfig(account: {
   baseUrl: string
@@ -56,7 +56,7 @@ export function buildOpenCodeConfig(account: {
       model: `pirten/${cleanModel}`,
       provider: {
         pirten: {
-          npm: gemini ? '@ai-sdk/google' : '@ai-sdk/openai-compatible',
+          npm: gemini ? '@ai-sdk/google' : '@ai-sdk/openai',
           name: 'Pirten',
           options: {
             baseURL: resolvedBaseUrl,
@@ -249,7 +249,14 @@ export class OpenCodeAdapter implements CliAdapter {
 
   async prepareIsolatedHome(options: PrepareHomeOptions): Promise<PreparedHome> {
     const homeDir = path.join(options.workerDir, 'opencode-home')
-    fs.mkdirSync(homeDir, { recursive: true })
+    const configDir = path.join(homeDir, 'config')
+    const dataDir = path.join(homeDir, 'data')
+    const stateDir = path.join(homeDir, 'state')
+    const cacheDir = path.join(homeDir, 'cache')
+    fs.mkdirSync(configDir, { recursive: true })
+    fs.mkdirSync(dataDir, { recursive: true })
+    fs.mkdirSync(stateDir, { recursive: true })
+    fs.mkdirSync(cacheDir, { recursive: true })
     const configPath = path.join(homeDir, 'opencode.json')
     fs.writeFileSync(
       configPath,
@@ -264,7 +271,10 @@ export class OpenCodeAdapter implements CliAdapter {
       homeDir,
       envOverrides: {
         OPENCODE_CONFIG: configPath,
-        XDG_CONFIG_HOME: homeDir
+        XDG_CONFIG_HOME: configDir,
+        XDG_DATA_HOME: dataDir,
+        XDG_STATE_HOME: stateDir,
+        XDG_CACHE_HOME: cacheDir
       }
     }
   }
