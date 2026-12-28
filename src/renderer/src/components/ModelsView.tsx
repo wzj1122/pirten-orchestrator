@@ -110,45 +110,61 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
   }, [loadModels])
 
   const codexInstalled = Boolean(envCheck?.adapters.find((a) => a.type === 'codex')?.available)
+  const claudeInstalled = Boolean(envCheck?.adapters.find((a) => a.type === 'claude-code')?.available)
   const opencodeInstalled = Boolean(envCheck?.adapters.find((a) => a.type === 'opencode')?.available)
   const geminiCliInstalled = Boolean(envCheck?.adapters.find((a) => a.type === 'gemini-cli')?.available)
-  const geminiPref: 'gemini-cli' | 'opencode' = settings.geminiCliPreference ?? 'gemini-cli'
-  const openaiPref: 'codex' | 'opencode' =
-    settings.defaultCliType === 'opencode' ? 'opencode' : 'codex'
-  const selectedGeminiInstalled = geminiPref === 'gemini-cli' ? geminiCliInstalled : opencodeInstalled
-  const selectedOpenAiInstalled = openaiPref === 'codex' ? codexInstalled : opencodeInstalled
+  const geminiPref: 'gemini-cli' | 'opencode' | 'claude-code' =
+    settings.geminiCliPreference ?? 'gemini-cli'
+  const openaiPref: 'codex' | 'opencode' | 'claude-code' =
+    settings.defaultCliType === 'opencode'
+      ? 'opencode'
+      : settings.defaultCliType === 'claude-code'
+        ? 'claude-code'
+        : 'codex'
+  const isCliInstalled = (cli: 'codex' | 'opencode' | 'claude-code' | 'gemini-cli') => {
+    if (cli === 'codex') return codexInstalled
+    if (cli === 'claude-code') return claudeInstalled
+    if (cli === 'opencode') return opencodeInstalled
+    return geminiCliInstalled
+  }
+  const cliDisplayLabel = (cli: 'codex' | 'opencode' | 'claude-code' | 'gemini-cli') => {
+    if (cli === 'codex') return 'Codex CLI'
+    if (cli === 'claude-code') return 'Claude Code'
+    if (cli === 'opencode') return 'OpenCode'
+    return 'Gemini CLI'
+  }
+  const selectedGeminiInstalled = isCliInstalled(geminiPref)
+  const selectedOpenAiInstalled = isCliInstalled(openaiPref)
   const activeAccounts = accounts.filter((a) => a.enabled)
   const geminiKeyReadyCount = activeAccounts.filter((a) => a.hasGeminiKey).length
   const currentDefault = settings.defaultWorkerModel || 'gpt-6.3-astra'
   const currentRouting = resolveModelRouting(currentDefault, openaiPref, geminiPref)
-  const currentActiveCli: 'codex' | 'gemini-cli' | 'opencode' =
+  const currentActiveCli: 'codex' | 'gemini-cli' | 'opencode' | 'claude-code' =
     currentRouting.requiredGroup === 'gemini' ? geminiPref : openaiPref
-  const currentActiveCliLabel =
-    currentActiveCli === 'gemini-cli'
-      ? 'Gemini CLI'
-      : currentActiveCli === 'opencode'
-        ? 'OpenCode'
-        : 'Codex CLI'
-  const currentActiveCliInstalled =
-    currentRouting.requiredGroup === 'gemini' ? selectedGeminiInstalled : selectedOpenAiInstalled
+  const currentActiveCliLabel = cliDisplayLabel(currentActiveCli)
+  const currentActiveCliInstalled = isCliInstalled(currentActiveCli)
 
-  const selectGeminiClient = async (pref: 'gemini-cli' | 'opencode') => {
+  const selectGeminiClient = async (pref: 'gemini-cli' | 'opencode' | 'claude-code') => {
     await window.pirtenApi.updateSettings({ geminiCliPreference: pref })
     onRefresh()
     message.success(
       pref === 'gemini-cli'
         ? '已切换 Gemini 默认客户端为官方 Gemini CLI（工具调用更稳）'
-        : '已切换 Gemini 默认客户端为 OpenCode（/v1beta）'
+        : pref === 'claude-code'
+          ? '已切换 Gemini 默认客户端为 Claude Code（经 Magpie 自动转换协议）'
+          : '已切换 Gemini 默认客户端为 OpenCode（/v1beta）'
     )
   }
 
-  const selectOpenAiClient = async (pref: 'codex' | 'opencode') => {
+  const selectOpenAiClient = async (pref: 'codex' | 'opencode' | 'claude-code') => {
     await window.pirtenApi.updateSettings({ defaultCliType: pref })
     onRefresh()
     message.success(
       pref === 'codex'
         ? '已切换 GPT 默认客户端为 Codex CLI（Responses /v1）'
-        : '已切换 GPT 默认客户端为 OpenCode（/v1）'
+        : pref === 'claude-code'
+          ? '已切换 GPT 默认客户端为 Claude Code（经 Magpie 自动转换协议）'
+          : '已切换 GPT 默认客户端为 OpenCode（/v1）'
     )
   }
 
@@ -380,7 +396,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
                           loading={installingCli === geminiPref}
                           onClick={() => onInstallCli(geminiPref)}
                         >
-                          一键安装 {geminiPref === 'gemini-cli' ? 'Gemini CLI' : 'OpenCode'}
+                          一键安装 {cliDisplayLabel(geminiPref)}
                         </Button>
                       )}
                     </div>
@@ -388,7 +404,9 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
                       block
                       size="small"
                       value={geminiPref}
-                      onChange={(val) => void selectGeminiClient(val as 'gemini-cli' | 'opencode')}
+                      onChange={(val) =>
+                        void selectGeminiClient(val as 'gemini-cli' | 'opencode' | 'claude-code')
+                      }
                       options={[
                         {
                           value: 'gemini-cli',
@@ -397,6 +415,10 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
                         {
                           value: 'opencode',
                           label: `OpenCode${opencodeInstalled ? '' : '（未装）'}`
+                        },
+                        {
+                          value: 'claude-code',
+                          label: `Claude Code${claudeInstalled ? '' : '（未装）'}`
                         }
                       ]}
                     />
@@ -413,7 +435,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
                           loading={installingCli === openaiPref}
                           onClick={() => onInstallCli(openaiPref)}
                         >
-                          一键安装 {openaiPref === 'codex' ? 'Codex CLI' : 'OpenCode'}
+                          一键安装 {cliDisplayLabel(openaiPref)}
                         </Button>
                       )}
                     </div>
@@ -421,7 +443,9 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
                       block
                       size="small"
                       value={openaiPref}
-                      onChange={(val) => void selectOpenAiClient(val as 'codex' | 'opencode')}
+                      onChange={(val) =>
+                        void selectOpenAiClient(val as 'codex' | 'opencode' | 'claude-code')
+                      }
                       options={[
                         {
                           value: 'codex',
@@ -430,6 +454,10 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
                         {
                           value: 'opencode',
                           label: `OpenCode${opencodeInstalled ? '' : '（未装）'}`
+                        },
+                        {
+                          value: 'claude-code',
+                          label: `Claude Code${claudeInstalled ? '' : '（未装）'}`
                         }
                       ]}
                     />
@@ -439,8 +467,8 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 'auto' }}>
                   <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                     {isGemini
-                      ? `调用客户端：${geminiPref === 'gemini-cli' ? 'Gemini CLI' : 'OpenCode'} (/v1beta)`
-                      : `调用客户端：${openaiPref === 'codex' ? 'Codex CLI' : 'OpenCode'} (/v1)`}
+                      ? `调用客户端：${cliDisplayLabel(geminiPref)}${geminiPref === 'claude-code' ? '（经 Magpie）' : ' (/v1beta)'}`
+                      : `调用客户端：${cliDisplayLabel(openaiPref)}${openaiPref === 'claude-code' ? '（经 Magpie）' : ' (/v1)'}`}
                   </span>
                   <Button
                     size="small"
@@ -463,9 +491,8 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
         <strong style={{ color: 'var(--text)', display: 'block', marginBottom: 4 }}>
           自动协议与客户端适配说明（无需手动修改请求头）
         </strong>
-        <div>• <strong>Gemini CLI（@google/gemini-cli）</strong> 是 Google 第一方原生 CLI，工具调用与上下文管理比 OpenCode 更稳定；Pirten 的 <strong>gemini-4-neon-high</strong> 原生支持 <strong>Gemini CLI</strong> 与 <strong>OpenCode</strong> 二选一（均走 <code>/v1beta</code> + Gemini 分组密钥）。</div>
-        <div>• 选择 <strong>gemini-4-neon-high</strong> 时，系统按你选择的客户端自动切换；首次使用请在「多账号池」同步拉取分组密钥。</div>
-        <div>• 选择 <strong>gpt-6.3-astra / gpt-6.2-sol</strong> 时，支持 <strong>Codex CLI</strong> 与 <strong>OpenCode</strong> 二选一（走 OpenAI Responses <code>/v1</code>），也可经 Magpie 编号路由调度。</div>
+        <div>• <strong>gemini-4-neon-high</strong> 支持 <strong>Gemini CLI / OpenCode / Claude Code</strong> 三选一（前两者直连 <code>/v1beta</code>，Claude Code 经 Magpie <code>pirten-N-gemini</code> 自动转换协议）。</div>
+        <div>• 选择 <strong>gpt-6.3-astra / gpt-6.2-sol</strong> 时，支持 <strong>Codex CLI / OpenCode / Claude Code</strong> 三选一（Claude Code 经 Magpie <code>pirten-N</code> 自动转换协议）。</div>
       </div>
     </div>
   )

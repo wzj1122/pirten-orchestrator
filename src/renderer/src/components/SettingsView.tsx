@@ -387,17 +387,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', wordBreak: 'break-all', minHeight: 30 }}>
                   {info?.path ?? '未找到路径'}
                 </div>
-                <Input
-                  size="small"
-                  defaultValue={currentVal}
-                  placeholder="自定义可执行文件路径"
-                  style={{ marginTop: 'auto' }}
-                  onBlur={(e) => {
-                    if (e.target.value !== currentVal) {
-                      void update({ [key]: e.target.value })
-                    }
-                  }}
-                />
+                <div style={{ marginTop: 'auto', display: 'flex', gap: 6 }}>
+                  <Button
+                    size="small"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      void window.pirtenApi
+                        .pickFiles()
+                        .then((files) => {
+                          if (files && files[0]) {
+                            void update({ [key]: files[0] }).then(() => {
+                              onRefreshEnv()
+                              message.success(`已设置 ${shortTitle} 路径：${files[0]}`)
+                            })
+                          }
+                        })
+                        .catch(() => {})
+                    }}
+                  >
+                    自定义路径
+                  </Button>
+                  {currentVal &&
+                    !['codex', 'claude', 'opencode', 'gemini'].includes(currentVal.trim()) && (
+                      <Button
+                        size="small"
+                        onClick={() => {
+                          void update({ [key]: '' }).then(() => {
+                            onRefreshEnv()
+                            message.success(`已恢复自动检测 ${shortTitle} 路径`)
+                          })
+                        }}
+                      >
+                        恢复自动
+                      </Button>
+                    )}
+                </div>
                 <Button
                   size="small"
                   type={!info?.available || hasUpdate ? 'primary' : 'default'}

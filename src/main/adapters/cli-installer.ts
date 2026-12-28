@@ -488,8 +488,20 @@ export async function installPackageGlobally(
   if (resolvedPath) {
     try {
       version = await probeCliVersion(resolvedPath)
-    } catch {
-      version = 'installed'
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (target === 'opencode' && /postinstall/i.test(msg)) {
+        const repaired = await repairOpencodePostinstallIfNeeded(resolvedPath, onLog)
+        if (repaired) {
+          try {
+            version = await probeCliVersion(resolvedPath)
+          } catch {
+            version = 'installed'
+          }
+        }
+      } else {
+        version = 'installed'
+      }
     }
   }
 
@@ -497,6 +509,41 @@ export async function installPackageGlobally(
     `\n[OK] ${meta.displayName} installed${version ? ` (${version})` : ''}${resolvedPath ? ` at ${resolvedPath}` : ''}${usedRegistry ? ` via ${usedRegistry}` : ''}.\n`
   )
   return { ok: true, exitCode, resolvedPath, version, usedRegistry }
+}
+
+/**
+ * Repairs OpenCode installations where `opencode-ai/postinstall.mjs` was skipped
+ * (e.g., when installed with `--ignore-scripts` or pnpm).
+ */
+export async function repairOpencodePostinstallIfNeeded(
+  resolvedBinPath: string,
+  onLog?: (chunk: string) => void
+): Promise<boolean> {
+  try {
+    const realBin = fs.realpathSync(resolvedBinPath)
+    const dir1 = path.dirname(realBin)
+    const candidates = [
+      path.join(dir1, 'postinstall.mjs'),
+      path.join(path.dirname(dir1), 'postinstall.mjs')
+    ]
+    const scriptPath = candidates.find((p) => fs.existsSync(p))
+    if (!scriptPath) return false
+    const scriptDir = path.dirname(scriptPath)
+    const nodeBin = 'node'
+    onLog?.(`\n[INFO] 检测到 opencode-ai 未执行 postinstall，正在自动修复：${scriptPath}\n`)
+    await execFileAsync(nodeBin, [scriptPath], {
+      cwd: scriptDir,
+      windowsHide: true,
+      timeout: 60_000
+    })
+    onLog?.('[OK] opencode-ai postinstall 修复完成。\n')
+    return true
+  } catch (err) {
+    onLog?.(
+      `[WARN] opencode-ai postinstall 自动修复失败：${err instanceof Error ? err.message : String(err)}\n`
+    )
+    return false
+  }
 }
 
 /**

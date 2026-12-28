@@ -211,12 +211,32 @@ export class GeminiCliAdapter implements CliAdapter {
 
   async prepareIsolatedHome(options: PrepareHomeOptions): Promise<PreparedHome> {
     const homeDir = path.join(options.workerDir, 'gemini-home')
+    const geminiDotDir = path.join(homeDir, '.gemini')
     const configDir = path.join(homeDir, 'config')
     const dataDir = path.join(homeDir, 'data')
     const stateDir = path.join(homeDir, 'state')
+    fs.mkdirSync(geminiDotDir, { recursive: true })
     fs.mkdirSync(configDir, { recursive: true })
     fs.mkdirSync(dataDir, { recursive: true })
     fs.mkdirSync(stateDir, { recursive: true })
+
+    // Pre-select API key auth in the isolated GEMINI_CLI_HOME so Gemini CLI never exits
+    // with code 41 ("Invalid auth method selected.") in non-interactive headless mode.
+    fs.writeFileSync(
+      path.join(geminiDotDir, 'settings.json'),
+      JSON.stringify(
+        {
+          security: {
+            auth: {
+              selectedType: 'gemini-api-key'
+            }
+          }
+        },
+        null,
+        2
+      ),
+      { mode: 0o600 }
+    )
 
     // Pirten expects GOOGLE_GEMINI_BASE_URL without trailing `/v1` or `/v1beta`
     const baseRoot = options.account.baseUrl
@@ -255,9 +275,10 @@ export class GeminiCliAdapter implements CliAdapter {
           options.prompt,
           '--output-format',
           'stream-json',
+          '--skip-trust',
           '--yolo'
         ]
-      : ['-p', options.prompt, '--output-format', 'stream-json', '--yolo']
+      : ['-p', options.prompt, '--output-format', 'stream-json', '--skip-trust', '--yolo']
 
     let command = bin
     let args = baseArgs

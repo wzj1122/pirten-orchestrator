@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { isGeminiModel, stripProviderPrefix } from '@shared/pirten-rules'
 import { buildWorkerEnv } from '../security/env-sanitizer'
 import { resolveWinSpawnSpec } from '../utils/win-spawn'
-import { probeCliVersion, resolveCliBinary } from './cli-installer'
+import { probeCliVersion, repairOpencodePostinstallIfNeeded, resolveCliBinary } from './cli-installer'
 import type {
   AdapterEnvCheck,
   CliAdapter,
@@ -221,11 +221,28 @@ export class OpenCodeAdapter implements CliAdapter {
       const version = await probeCliVersion(resolved)
       return { available: true, version, path: resolved }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (/postinstall/i.test(msg)) {
+        const repaired = await repairOpencodePostinstallIfNeeded(resolved)
+        if (repaired) {
+          try {
+            const version = await probeCliVersion(resolved)
+            return { available: true, version, path: resolved }
+          } catch (retryErr) {
+            return {
+              available: false,
+              version: null,
+              path: resolved,
+              error: retryErr instanceof Error ? retryErr.message : String(retryErr)
+            }
+          }
+        }
+      }
       return {
         available: false,
         version: null,
         path: resolved,
-        error: err instanceof Error ? err.message : String(err)
+        error: msg
       }
     }
   }
