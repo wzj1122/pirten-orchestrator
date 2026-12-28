@@ -62,6 +62,7 @@ export const IPC = {
   SYSTEM_DOWNLOAD_APP_UPDATE: 'system:download-app-update',
   SYSTEM_INSTALL_APP_UPDATE: 'system:install-app-update',
   SYSTEM_OPEN_RELEASE_URL: 'system:open-release-url',
+  SYSTEM_OPEN_LINK: 'system:open-link',
   SYSTEM_OPEN_LOGS_DIR: 'system:open-logs-dir',
   SYSTEM_TEST_MIRRORS: 'system:test-mirrors',
   SYSTEM_INSTALL_CLI: 'system:install-cli',

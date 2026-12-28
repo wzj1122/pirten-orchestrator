@@ -25,6 +25,7 @@ import { SecretStore, setSafeStorage } from './security/secret-store'
 import { syncAccountsToMagpie } from './supervisor/magpie-detector'
 import { getAppVersion, initAutoUpdater } from './update/app-updater'
 import { appLog, initAppLogger } from './utils/logger'
+import { openSafeLink } from './utils/open-link'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -313,6 +314,39 @@ function createWindow(): void {
 
   mainWindow.webContents.on('render-process-gone', (_evt, details) => {
     appLog('ERROR', 'renderer', `render-process-gone reason=${details.reason} exitCode=${details.exitCode}`)
+  })
+
+  const allowedRendererUrl = process.env.ELECTRON_RENDERER_URL
+    ? process.env.ELECTRON_RENDERER_URL
+    : null
+  const bundledIndexPath = path.join(__dirname, '../renderer/index.html')
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (allowedRendererUrl) {
+      try {
+        if (new URL(targetUrl).origin === new URL(allowedRendererUrl).origin) return
+      } catch {
+        // block malformed URLs
+      }
+    } else if (/^file:\/\//i.test(targetUrl)) {
+      try {
+        const parsed = new URL(targetUrl)
+        if (
+          path.normalize(decodeURIComponent(parsed.pathname)) === path.normalize(bundledIndexPath)
+        ) {
+          return
+        }
+      } catch {
+        // block malformed file URLs
+      }
+    }
+    event.preventDefault()
+    void openSafeLink(targetUrl)
+  })
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    void openSafeLink(url)
+    return { action: 'deny' }
   })
 
   if (process.env.ELECTRON_RENDERER_URL) {

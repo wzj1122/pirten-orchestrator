@@ -122,6 +122,7 @@ export interface PirtenApi {
   installAppUpdate(): Promise<void>
   onAppUpdateProgress(cb: (progress: AppUpdateProgress) => void): () => void
   openReleaseUrl(url: string): Promise<boolean>
+  openLink(href: string): Promise<{ ok: boolean; error?: string }>
   openLogsDir(): Promise<string>
   testMirrors(): Promise<MirrorSpeedTestResult>
   installCli(target: InstallTarget, options?: InstallOptions): Promise<CliInstallResult>
@@ -229,6 +230,7 @@ const api: PirtenApi = {
     return () => ipcRenderer.removeListener(IPC.EVENT_APP_UPDATE_PROGRESS, listener)
   },
   openReleaseUrl: (url) => ipcRenderer.invoke(IPC.SYSTEM_OPEN_RELEASE_URL, url),
+  openLink: (href) => ipcRenderer.invoke(IPC.SYSTEM_OPEN_LINK, href),
   openLogsDir: () => ipcRenderer.invoke(IPC.SYSTEM_OPEN_LOGS_DIR),
   testMirrors: () => ipcRenderer.invoke(IPC.SYSTEM_TEST_MIRRORS),
   installCli: (target, options) => ipcRenderer.invoke(IPC.SYSTEM_INSTALL_CLI, target, options),

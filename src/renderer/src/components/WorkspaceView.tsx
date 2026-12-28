@@ -251,6 +251,79 @@ interface TimelineToolItem {
   id: string
   label: string
   done: boolean
+  detail?: string
+}
+
+function prettyJsonIfPossible(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2)
+    } catch {
+      return trimmed
+    }
+  }
+  return trimmed
+}
+
+function parseToolDetail(detail?: string): { args?: string; result?: string } {
+  if (!detail || !detail.trim()) return {}
+  if (detail.startsWith('→ ')) {
+    const res = prettyJsonIfPossible(detail.slice(2))
+    return res ? { result: res } : {}
+  }
+  const sepIdx = detail.indexOf('\n→ ')
+  if (sepIdx >= 0) {
+    const args = prettyJsonIfPossible(detail.slice(0, sepIdx))
+    const result = prettyJsonIfPossible(detail.slice(sepIdx + 3))
+    return {
+      ...(args ? { args } : {}),
+      ...(result ? { result } : {})
+    }
+  }
+  const args = prettyJsonIfPossible(detail)
+  return args ? { args } : {}
+}
+
+function extractWorkerToolDetail(event: SessionEvent): string | undefined {
+  if (event.rawJson) {
+    try {
+      const parsed = JSON.parse(event.rawJson) as Record<string, unknown>
+      const item =
+        parsed.item && typeof parsed.item === 'object'
+          ? (parsed.item as Record<string, unknown>)
+          : null
+      if (item) {
+        const parts: string[] = []
+        if (typeof item.command === 'string' && item.command.trim()) {
+          parts.push(`命令: ${item.command.trim()}`)
+        }
+        if (item.arguments !== undefined && item.arguments !== null) {
+          const argStr =
+            typeof item.arguments === 'string'
+              ? prettyJsonIfPossible(item.arguments)
+              : JSON.stringify(item.arguments, null, 2)
+          if (argStr) parts.push(argStr)
+        }
+        if (typeof item.aggregated_output === 'string' && item.aggregated_output.trim()) {
+          parts.push(`→ ${item.aggregated_output.trim()}`)
+        } else if (typeof item.output === 'string' && item.output.trim()) {
+          parts.push(`→ ${item.output.trim()}`)
+        }
+        if (parts.length > 0) {
+          const joined = parts.join('\n')
+          return joined.length > 4000 ? `${joined.slice(0, 4000)}\n… (已截断)` : joined
+        }
+      }
+      const pretty = JSON.stringify(parsed, null, 2)
+      return pretty.length > 4000 ? `${pretty.slice(0, 4000)}\n… (已截断)` : pretty
+    } catch {
+      return event.rawJson.length > 4000 ? `${event.rawJson.slice(0, 4000)}\n… (已截断)` : event.rawJson
+    }
+  }
+  const summary = event.summary.trim()
+  return summary || undefined
 }
 
 type TimelineBlock =
@@ -288,12 +361,21 @@ function buildTimelineBlocks(events: SessionEvent[]): TimelineBlock[] {
       if (!activeGroup) {
         activeGroup = { id: `tg_${e.id}`, type: 'tool_group', items: [], running: false }
       }
+      const detail = extractWorkerToolDetail(e)
       if (e.kind === 'tool_start') {
-        activeGroup.items.push({ id: e.id, label, done: false })
+        activeGroup.items.push({ id: e.id, label, done: false, detail })
       } else {
         const pendingIdx = activeGroup.items.findIndex((item) => !item.done && item.label === label)
-        if (pendingIdx >= 0) activeGroup.items[pendingIdx].done = true
-        else activeGroup.items.push({ id: e.id, label, done: true })
+        if (pendingIdx >= 0) {
+          const existing = activeGroup.items[pendingIdx]
+          activeGroup.items[pendingIdx] = {
+            ...existing,
+            done: true,
+            detail: detail ? (existing.detail && existing.detail !== detail ? `${existing.detail}\n${detail}` : detail) : existing.detail
+          }
+        } else {
+          activeGroup.items.push({ id: e.id, label, done: true, detail })
+        }
       }
       continue
     }
@@ -373,8 +455,42 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [expandedThinking, setExpandedThinking] = useState<Set<string>>(() => new Set())
   const [expandedChatTools, setExpandedChatTools] = useState<Set<string>>(() => new Set())
   const [expandedChatToolDetails, setExpandedChatToolDetails] = useState<Set<string>>(() => new Set())
+  const [expandedWorkerToolDetails, setExpandedWorkerToolDetails] = useState<Set<string>>(() => new Set())
   const [expandedSystemNotices, setExpandedSystemNotices] = useState<Set<string>>(() => new Set())
   const eventsEndRef = useRef<HTMLDivElement | null>(null)
+
+  const markdownComponents = useMemo(
+    () => ({
+      a: ({
+        href,
+        children,
+        ...props
+      }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
+        <a
+          {...props}
+          href={href}
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            if (!href) return
+            void window.pirtenApi
+              .openLink(href)
+              .then((res) => {
+                if (!res.ok) {
+                  message.warning(res.error ?? '无法打开该链接。')
+                }
+              })
+              .catch(() => {
+                message.warning('无法打开该链接。')
+              })
+          }}
+        >
+          {children}
+        </a>
+      )
+    }),
+    []
+  )
 
   const refreshConversations = async (selectFirstIfEmpty = false) => {
     const list = await window.pirtenApi.dshListConversations().catch(() => [])
@@ -950,7 +1066,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                         {isOpen && (
                           <div className="dsh-system-body">
                             <div className="md-body">
-                              <ReactMarkdown remarkPlugins={[remarkGfm]}>{notice.body}</ReactMarkdown>
+                              <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                                {notice.body}
+                              </ReactMarkdown>
                             </div>
                           </div>
                         )}
@@ -1058,14 +1176,14 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                             {msg.toolCalls.map((tc) => {
                               const detailKey = `${msg.id}:${tc.id}`
                               const detailOpen = expandedChatToolDetails.has(detailKey)
-                              const hasDetail = Boolean(tc.detail && tc.detail.trim())
+                              const parsed = parseToolDetail(tc.detail)
+                              const hasDetail = Boolean(parsed.args || parsed.result)
                               return (
                                 <div key={tc.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                   <button
                                     type="button"
-                                    className={`wt-tool-row${hasDetail ? ' is-clickable' : ''}`}
+                                    className="wt-tool-row is-clickable"
                                     onClick={() => {
-                                      if (!hasDetail) return
                                       setExpandedChatToolDetails((prev) => {
                                         const next = new Set(prev)
                                         if (next.has(detailKey)) next.delete(detailKey)
@@ -1082,12 +1200,29 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                                       <CheckCircle2 size={11} color="#4ade80" />
                                     )}
                                     <span style={{ flex: 1, textAlign: 'left' }}>{tc.name}</span>
-                                    {hasDetail && (
-                                      detailOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />
-                                    )}
+                                    {detailOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
                                   </button>
-                                  {hasDetail && detailOpen && (
-                                    <pre className="wt-tool-detail-pre">{tc.detail}</pre>
+                                  {detailOpen && (
+                                    <div className="wt-tool-detail-box">
+                                      {hasDetail ? (
+                                        <>
+                                          {parsed.args && (
+                                            <div className="wt-tool-detail-section">
+                                              <div className="wt-tool-detail-label">参数</div>
+                                              <pre className="wt-tool-detail-pre">{parsed.args}</pre>
+                                            </div>
+                                          )}
+                                          {parsed.result && (
+                                            <div className="wt-tool-detail-section">
+                                              <div className="wt-tool-detail-label">返回结果</div>
+                                              <pre className="wt-tool-detail-pre">{parsed.result}</pre>
+                                            </div>
+                                          )}
+                                        </>
+                                      ) : (
+                                        <div className="wt-tool-detail-empty">暂无参数或返回详情</div>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
                               )
@@ -1103,7 +1238,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                           msg.content
                         ) : (
                           <div className="md-body">
-                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                               {msg.content || '思考中…'}
                             </ReactMarkdown>
                           </div>
@@ -1611,7 +1746,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     return (
                       <div key={block.id} className="wt-assistant-block">
                         <div className="md-body">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.text}</ReactMarkdown>
+                          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                            {block.text}
+                          </ReactMarkdown>
                         </div>
                       </div>
                     )
@@ -1644,12 +1781,40 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                         </button>
                         {isExpanded && (
                           <div className="wt-tool-list">
-                            {block.items.map((item) => (
-                              <div key={item.id} className="wt-tool-row">
-                                {item.done ? <CheckCircle2 size={11} color="#4ade80" /> : <Loader2 size={11} className="spin-icon" color="#818cf8" />}
-                                <span>{item.label}</span>
-                              </div>
-                            ))}
+                            {block.items.map((item) => {
+                              const detailKey = `${block.id}:${item.id}`
+                              const detailOpen = expandedWorkerToolDetails.has(detailKey)
+                              const hasDetail = Boolean(item.detail && item.detail.trim())
+                              return (
+                                <div key={item.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                  <button
+                                    type="button"
+                                    className="wt-tool-row is-clickable"
+                                    onClick={() => {
+                                      setExpandedWorkerToolDetails((prev) => {
+                                        const next = new Set(prev)
+                                        if (next.has(detailKey)) next.delete(detailKey)
+                                        else next.add(detailKey)
+                                        return next
+                                      })
+                                    }}
+                                  >
+                                    {item.done ? <CheckCircle2 size={11} color="#4ade80" /> : <Loader2 size={11} className="spin-icon" color="#818cf8" />}
+                                    <span style={{ flex: 1, textAlign: 'left' }}>{item.label}</span>
+                                    {detailOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                                  </button>
+                                  {detailOpen && (
+                                    <div className="wt-tool-detail-box">
+                                      {hasDetail ? (
+                                        <pre className="wt-tool-detail-pre">{item.detail}</pre>
+                                      ) : (
+                                        <div className="wt-tool-detail-empty">暂无参数或返回详情</div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
                           </div>
                         )}
                       </div>

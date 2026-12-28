@@ -588,19 +588,47 @@ button:focus-visible,
   color: var(--text);
 }
 
-.wt-tool-detail-pre {
+.wt-tool-detail-box {
   margin: 0 0 4px 18px;
   padding: 8px 10px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.35);
   border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wt-tool-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wt-tool-detail-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.wt-tool-detail-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wt-tool-detail-pre {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 220px;
+  max-height: 280px;
   overflow-y: auto;
 }
 
@@ -1061,6 +1089,16 @@ button:focus-visible,
   font-size: 13px;
   line-height: 1.65;
   color: var(--text);
+}
+
+.md-body a {
+  color: #818cf8;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.md-body a:hover {
+  text-decoration: underline;
 }
 
 .md-body p {

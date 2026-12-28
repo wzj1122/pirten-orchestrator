@@ -47,6 +47,7 @@ import {
   openReleaseUrl
 } from '../update/app-updater'
 import { getLogsDir } from '../utils/logger'
+import { openSafeLink } from '../utils/open-link'
 import { Repositories } from '../db/repositories'
 import { DshRuntimeManager } from '../dsh/dsh-runtime'
 import { WorktreeManager } from '../git/worktree-manager'
@@ -398,6 +399,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle(IPC.SYSTEM_DOWNLOAD_APP_UPDATE, () => downloadAppUpdate())
   ipcMain.handle(IPC.SYSTEM_INSTALL_APP_UPDATE, () => installAppUpdate())
   ipcMain.handle(IPC.SYSTEM_OPEN_RELEASE_URL, (_evt, url: string) => openReleaseUrl(url))
+  ipcMain.handle(IPC.SYSTEM_OPEN_LINK, (_evt, href: string) => openSafeLink(href))
   ipcMain.handle(IPC.SYSTEM_OPEN_LOGS_DIR, async () => {
     const dir = getLogsDir()
     if (!dir) return ''
