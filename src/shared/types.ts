@@ -475,6 +475,11 @@ export interface DshToolCallItem {
   status: 'running' | 'done' | 'error'
 }
 
+export type DshMessageBlock =
+  | { id: string; type: 'thinking'; text: string }
+  | { id: string; type: 'text'; text: string }
+  | { id: string; type: 'tool_group'; tools: DshToolCallItem[] }
+
 export interface DshConversation {
   id: string
   title: string
@@ -491,6 +496,7 @@ export interface DshMessageItem {
   content: string
   thinking?: string | null
   toolCalls: DshToolCallItem[]
+  blocks?: DshMessageBlock[]
   status: 'streaming' | 'done' | 'error'
   createdAt: number
 }
@@ -501,8 +507,29 @@ export interface DshStreamEvent {
   kind: 'delta' | 'thinking' | 'tool_start' | 'tool_end' | 'done' | 'error' | 'system'
   text?: string
   tool?: DshToolCallItem
+  blocks?: DshMessageBlock[]
   sourceKind?: string
   modelLabel?: string
+}
+
+export interface PirtenSandboxStatus {
+  eligibility: {
+    allowed: boolean
+    judged: number
+    pass_rate_pct: number
+    min_judged: number
+    pass_percent: number
+  }
+  sandbox: {
+    state: string
+    has_workspace: boolean
+    workspace_bytes: number
+    workspace_max_bytes: number
+    active_containers: number
+    max_containers: number
+    idle_sleep_in_seconds: number | null
+    cleanup_in_seconds: number | null
+  }
 }
 
 export interface PirtenQualitySessionItem {
@@ -699,4 +726,5 @@ export interface DshRuntimeState {
   dshBinary: string | null
   mcpPort: number | null
   error?: string | null
+  runningConversationIds?: string[]
 }

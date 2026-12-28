@@ -40,6 +40,7 @@ import type {
   PirtenModelStatusSnapshot,
   PirtenPublicSettings,
   PirtenQualityDetails,
+  PirtenSandboxStatus,
   PirtenSyncResult,
   PlanRunInput,
   RescueSessionResult,
@@ -78,6 +79,7 @@ export interface PirtenApi {
   openGithubBind(): Promise<{ ok: boolean; error?: string }>
   getPirtenModelStatus(): Promise<PirtenModelStatusSnapshot>
   getPirtenQualityDetails(accountId: string): Promise<PirtenQualityDetails>
+  getPirtenSandboxStatus(accountId: string): Promise<{ ok: boolean; status?: PirtenSandboxStatus; error?: string }>
   rescuePirtenSession(input: {
     accountId: string
     taskId?: string
@@ -144,6 +146,7 @@ export interface PirtenApi {
     text: string
     filePaths?: string[]
   }): Promise<{ ok: boolean; userMessage: DshMessageItem; error?: string }>
+  dshAbort(conversationId: string): Promise<{ ok: boolean; error?: string }>
   dshSetPermission(input: { conversationId: string; preset: DshPermissionPreset }): Promise<DshConversation>
   dshSwitchModel(input: { profileId: string; model?: string }): Promise<DshRuntimeState>
 
@@ -182,6 +185,8 @@ const api: PirtenApi = {
   getPirtenModelStatus: () => ipcRenderer.invoke(IPC.PIRTEN_GET_MODEL_STATUS),
   getPirtenQualityDetails: (accountId) =>
     ipcRenderer.invoke(IPC.PIRTEN_GET_QUALITY_DETAILS, accountId),
+  getPirtenSandboxStatus: (accountId) =>
+    ipcRenderer.invoke(IPC.PIRTEN_GET_SANDBOX_STATUS, accountId),
   rescuePirtenSession: (input) => ipcRenderer.invoke(IPC.PIRTEN_RESCUE_SESSION, input),
 
   createSupervisor: (input) => ipcRenderer.invoke(IPC.SUPERVISOR_CREATE, input),
@@ -248,6 +253,7 @@ const api: PirtenApi = {
   dshDeleteConversation: (id) => ipcRenderer.invoke(IPC.DSH_DELETE_CONVERSATION, id),
   dshGetMessages: (conversationId) => ipcRenderer.invoke(IPC.DSH_GET_MESSAGES, conversationId),
   dshSendQuery: (input) => ipcRenderer.invoke(IPC.DSH_SEND_QUERY, input),
+  dshAbort: (conversationId) => ipcRenderer.invoke(IPC.DSH_ABORT, conversationId),
   dshSetPermission: (input) => ipcRenderer.invoke(IPC.DSH_SET_PERMISSION, input),
   dshSwitchModel: (input) => ipcRenderer.invoke(IPC.DSH_SWITCH_MODEL, input),
 

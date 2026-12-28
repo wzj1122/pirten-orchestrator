@@ -41,6 +41,7 @@ import {
   Send,
   Shield,
   Sparkles,
+  Square,
   Target,
   Trash2,
   Wrench,
@@ -55,6 +56,7 @@ import type {
   DshMessageItem,
   DshPermissionPreset,
   DshRuntimeState,
+  DshToolCallItem,
   GitDiffResult,
   OrchestrationRun,
   SessionEvent,
@@ -529,6 +531,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [composerText, setComposerText] = useState('')
   const [attachments, setAttachments] = useState<string[]>([])
   const [sending, setSending] = useState(false)
+  const [aborting, setAborting] = useState(false)
+  const [queuedByConv, setQueuedByConv] = useState<
+    Record<string, Array<{ id: string; text: string; filePaths: string[] }>>
+  >({})
   const [plusOpen, setPlusOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -634,6 +640,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         if (idx >= 0) {
           const cur = prev[idx]
           const next = { ...cur }
+          if (evt.blocks) {
+            next.blocks = evt.blocks
+          }
           if (evt.kind === 'delta' && evt.text !== undefined) {
             next.content = evt.text
             next.status = 'streaming'
@@ -661,6 +670,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             content: evt.kind === 'delta' || evt.kind === 'done' || evt.kind === 'error' ? evt.text ?? '' : '',
             thinking: evt.kind === 'thinking' ? evt.text ?? '' : null,
             toolCalls: evt.tool ? [evt.tool] : [],
+            ...(evt.blocks ? { blocks: evt.blocks } : {}),
             status: evt.kind === 'done' ? 'done' : evt.kind === 'error' ? 'error' : 'streaming',
             createdAt: Date.now()
           }
@@ -823,9 +833,35 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     await refreshConversations()
   }
 
-  const handleSend = async (overrideText?: string) => {
+  const isConvRunning = useMemo(() => {
+    if (!activeConvId) return false
+    if ((dshState.runningConversationIds ?? []).includes(activeConvId)) return true
+    return messages.some((m) => m.role === 'assistant' && m.status === 'streaming')
+  }, [activeConvId, dshState.runningConversationIds, messages])
+
+  const activeQueue = activeConvId ? queuedByConv[activeConvId] ?? [] : []
+  const composerEmpty = composerText.trim().length === 0 && attachments.length === 0
+
+  const handleSend = async (overrideText?: string, overrideFilePaths?: string[]) => {
     const text = (overrideText ?? composerText).trim()
-    if (!text && attachments.length === 0) return
+    const filePaths = overrideFilePaths ?? attachments
+    if (!text && filePaths.length === 0) return
+
+    // DSH-style queue when current conversation is running (only for interactive user sends)
+    if (overrideText === undefined && isConvRunning && activeConvId) {
+      setQueuedByConv((prev) => ({
+        ...prev,
+        [activeConvId]: [
+          ...(prev[activeConvId] ?? []),
+          { id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text, filePaths: [...filePaths] }
+        ]
+      }))
+      setComposerText('')
+      setAttachments([])
+      message.info('已加入发送队列，当前轮次结束后自动发送。')
+      return
+    }
+
     setSending(true)
     try {
       let convId = activeConvId
@@ -837,7 +873,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       const res = await window.pirtenApi.dshSendQuery({
         conversationId: convId,
         text,
-        filePaths: attachments
+        filePaths
       })
       if (overrideText === undefined) {
         setComposerText('')
@@ -854,6 +890,36 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       setSending(false)
     }
   }
+
+  const handleAbort = async () => {
+    if (!activeConvId || aborting) return
+    setAborting(true)
+    try {
+      const res = await window.pirtenApi.dshAbort(activeConvId)
+      if (!res.ok && res.error) {
+        message.error(res.error)
+      } else {
+        message.info('已暂停当前调度轮次。')
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setAborting(false)
+    }
+  }
+
+  // Automatically flush queued user messages when current conversation returns idle
+  useEffect(() => {
+    if (!activeConvId || isConvRunning || sending || aborting) return
+    const queue = queuedByConv[activeConvId]
+    if (!queue || queue.length === 0) return
+    const [nextItem, ...rest] = queue
+    setQueuedByConv((prev) => ({
+      ...prev,
+      [activeConvId]: rest
+    }))
+    void handleSend(nextItem.text, nextItem.filePaths)
+  }, [activeConvId, isConvRunning, sending, aborting, queuedByConv])
 
   const handlePickFiles = async () => {
     setPlusOpen(false)
@@ -1203,141 +1269,175 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   )
                 }
 
-                const thinkOpen = expandedThinking.has(msg.id)
-                const hasRunningTool = msg.toolCalls.some((t) => t.status === 'running')
-                const toolsOpen = hasRunningTool || expandedChatTools.has(msg.id)
-                const latestToolName = msg.toolCalls[msg.toolCalls.length - 1]?.name ?? ''
+                const renderToolGroupCard = (groupKey: string, tools: DshToolCallItem[]) => {
+                  const hasRunning = tools.some((t) => t.status === 'running')
+                  const isOpen = hasRunning || expandedChatTools.has(groupKey)
+                  const latestName = tools[tools.length - 1]?.name ?? ''
+                  return (
+                    <div key={groupKey} className="wt-tool-group">
+                      <button
+                        type="button"
+                        className="wt-tool-group-header"
+                        onClick={() => {
+                          setExpandedChatTools((prev) => {
+                            const next = new Set(prev)
+                            if (next.has(groupKey)) next.delete(groupKey)
+                            else next.add(groupKey)
+                            return next
+                          })
+                        }}
+                      >
+                        <span className="wt-tool-group-title">
+                          {hasRunning ? (
+                            <Loader2 size={12} className="spin-icon" color="#818cf8" />
+                          ) : (
+                            <Wrench size={12} color="#34d399" />
+                          )}
+                          <span style={{ fontWeight: 500, color: 'var(--text)' }}>
+                            {hasRunning ? `正在执行工具（${tools.length}）` : `执行了 ${tools.length} 项工具`}
+                          </span>
+                          {!isOpen && latestName && (
+                            <span className="wt-tool-group-preview">{latestName}</span>
+                          )}
+                        </span>
+                        {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      </button>
+                      {isOpen && (
+                        <div className="wt-tool-list">
+                          {tools.map((tc) => {
+                            const detailKey = `${groupKey}:${tc.id}`
+                            const detailOpen = expandedChatToolDetails.has(detailKey)
+                            const parsed = parseToolDetail(tc.detail)
+                            const hasDetail = Boolean(parsed.args || parsed.result)
+                            return (
+                              <div key={tc.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                <button
+                                  type="button"
+                                  className="wt-tool-row is-clickable"
+                                  onClick={() => {
+                                    setExpandedChatToolDetails((prev) => {
+                                      const next = new Set(prev)
+                                      if (next.has(detailKey)) next.delete(detailKey)
+                                      else next.add(detailKey)
+                                      return next
+                                    })
+                                  }}
+                                >
+                                  {tc.status === 'running' ? (
+                                    <Loader2 size={11} className="spin-icon" color="#818cf8" />
+                                  ) : tc.status === 'error' ? (
+                                    <AlertCircle size={11} color="#f87171" />
+                                  ) : (
+                                    <CheckCircle2 size={11} color="#4ade80" />
+                                  )}
+                                  <span style={{ flex: 1, textAlign: 'left' }}>{tc.name}</span>
+                                  {detailOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                                </button>
+                                {detailOpen && (
+                                  <div className="wt-tool-detail-box">
+                                    {hasDetail ? (
+                                      <>
+                                        {parsed.args && (
+                                          <div className="wt-tool-detail-section">
+                                            <div className="wt-tool-detail-label">参数</div>
+                                            <pre className="wt-tool-detail-pre">{parsed.args}</pre>
+                                          </div>
+                                        )}
+                                        {parsed.result && (
+                                          <div className="wt-tool-detail-section">
+                                            <div className="wt-tool-detail-label">返回结果</div>
+                                            <pre className="wt-tool-detail-pre">{parsed.result}</pre>
+                                          </div>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <div className="wt-tool-detail-empty">暂无参数或返回详情</div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                }
+
+                const renderThinkingCard = (thinkKey: string, thinkText: string) => {
+                  const isOpen = expandedThinking.has(thinkKey)
+                  return (
+                    <div key={thinkKey} className="wt-tool-group">
+                      <button
+                        type="button"
+                        className="wt-tool-group-header"
+                        onClick={() => {
+                          setExpandedThinking((prev) => {
+                            const next = new Set(prev)
+                            if (next.has(thinkKey)) next.delete(thinkKey)
+                            else next.add(thinkKey)
+                            return next
+                          })
+                        }}
+                      >
+                        <span className="wt-tool-group-title">
+                          <Sparkles size={12} color="#a5b4fc" />
+                          <span>思考过程</span>
+                        </span>
+                        {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      </button>
+                      {isOpen && (
+                        <div
+                          style={{
+                            padding: '8px 10px',
+                            fontSize: 11.5,
+                            color: 'var(--text-muted)',
+                            whiteSpace: 'pre-wrap',
+                            borderTop: '1px solid var(--border-subtle)',
+                            lineHeight: 1.5
+                          }}
+                        >
+                          {thinkText}
+                        </div>
+                      )}
+                    </div>
+                  )
+                }
+
+                // Chronological blocks rendering (new messages)
+                if (msg.blocks && msg.blocks.length > 0) {
+                  return (
+                    <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '90%' }}>
+                      {msg.blocks.map((blk) => {
+                        if (blk.type === 'thinking') {
+                          return renderThinkingCard(`${msg.id}:${blk.id}`, blk.text)
+                        }
+                        if (blk.type === 'tool_group') {
+                          return renderToolGroupCard(`${msg.id}:${blk.id}`, blk.tools)
+                        }
+                        return (
+                          <div key={`${msg.id}:${blk.id}`} className={msg.status === 'error' ? 'wt-error-card' : 'wt-assistant-block'}>
+                            {msg.status === 'error' ? (
+                              blk.text
+                            ) : (
+                              <div className="md-body">
+                                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                                  {blk.text}
+                                </ReactMarkdown>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                }
+
+                // Fallback for legacy messages stored without ordered blocks
                 return (
                   <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '90%' }}>
-                    {msg.thinking && (
-                      <div className="wt-tool-group">
-                        <button
-                          type="button"
-                          className="wt-tool-group-header"
-                          onClick={() => {
-                            setExpandedThinking((prev) => {
-                              const next = new Set(prev)
-                              if (next.has(msg.id)) next.delete(msg.id)
-                              else next.add(msg.id)
-                              return next
-                            })
-                          }}
-                        >
-                          <span className="wt-tool-group-title">
-                            <Sparkles size={12} color="#a5b4fc" />
-                            <span>思考过程</span>
-                          </span>
-                          {thinkOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                        </button>
-                        {thinkOpen && (
-                          <div
-                            style={{
-                              padding: '8px 10px',
-                              fontSize: 11.5,
-                              color: 'var(--text-muted)',
-                              whiteSpace: 'pre-wrap',
-                              borderTop: '1px solid var(--border-subtle)',
-                              lineHeight: 1.5
-                            }}
-                          >
-                            {msg.thinking}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {msg.toolCalls.length > 0 && (
-                      <div className="wt-tool-group">
-                        <button
-                          type="button"
-                          className="wt-tool-group-header"
-                          onClick={() => {
-                            setExpandedChatTools((prev) => {
-                              const next = new Set(prev)
-                              if (next.has(msg.id)) next.delete(msg.id)
-                              else next.add(msg.id)
-                              return next
-                            })
-                          }}
-                        >
-                          <span className="wt-tool-group-title">
-                            {hasRunningTool ? (
-                              <Loader2 size={12} className="spin-icon" color="#818cf8" />
-                            ) : (
-                              <Wrench size={12} color="#34d399" />
-                            )}
-                            <span style={{ fontWeight: 500, color: 'var(--text)' }}>
-                              {hasRunningTool
-                                ? `正在执行工具（${msg.toolCalls.length}）`
-                                : `执行了 ${msg.toolCalls.length} 项工具`}
-                            </span>
-                            {!toolsOpen && latestToolName && (
-                              <span className="wt-tool-group-preview">{latestToolName}</span>
-                            )}
-                          </span>
-                          {toolsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                        </button>
-                        {toolsOpen && (
-                          <div className="wt-tool-list">
-                            {msg.toolCalls.map((tc) => {
-                              const detailKey = `${msg.id}:${tc.id}`
-                              const detailOpen = expandedChatToolDetails.has(detailKey)
-                              const parsed = parseToolDetail(tc.detail)
-                              const hasDetail = Boolean(parsed.args || parsed.result)
-                              return (
-                                <div key={tc.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                  <button
-                                    type="button"
-                                    className="wt-tool-row is-clickable"
-                                    onClick={() => {
-                                      setExpandedChatToolDetails((prev) => {
-                                        const next = new Set(prev)
-                                        if (next.has(detailKey)) next.delete(detailKey)
-                                        else next.add(detailKey)
-                                        return next
-                                      })
-                                    }}
-                                  >
-                                    {tc.status === 'running' ? (
-                                      <Loader2 size={11} className="spin-icon" color="#818cf8" />
-                                    ) : tc.status === 'error' ? (
-                                      <AlertCircle size={11} color="#f87171" />
-                                    ) : (
-                                      <CheckCircle2 size={11} color="#4ade80" />
-                                    )}
-                                    <span style={{ flex: 1, textAlign: 'left' }}>{tc.name}</span>
-                                    {detailOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                                  </button>
-                                  {detailOpen && (
-                                    <div className="wt-tool-detail-box">
-                                      {hasDetail ? (
-                                        <>
-                                          {parsed.args && (
-                                            <div className="wt-tool-detail-section">
-                                              <div className="wt-tool-detail-label">参数</div>
-                                              <pre className="wt-tool-detail-pre">{parsed.args}</pre>
-                                            </div>
-                                          )}
-                                          {parsed.result && (
-                                            <div className="wt-tool-detail-section">
-                                              <div className="wt-tool-detail-label">返回结果</div>
-                                              <pre className="wt-tool-detail-pre">{parsed.result}</pre>
-                                            </div>
-                                          )}
-                                        </>
-                                      ) : (
-                                        <div className="wt-tool-detail-empty">暂无参数或返回详情</div>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
+                    {msg.thinking && renderThinkingCard(msg.id, msg.thinking)}
+                    {msg.toolCalls.length > 0 && renderToolGroupCard(msg.id, msg.toolCalls)}
                     {(msg.content || msg.status === 'streaming') && (
                       <div className={msg.status === 'error' ? 'wt-error-card' : 'wt-assistant-block'}>
                         {msg.status === 'error' ? (
@@ -1360,6 +1460,52 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
           {/* Native Composer */}
           <div style={{ padding: '12px 24px 18px', borderTop: '1px solid var(--border-subtle)', background: 'var(--bg-panel)' }}>
+            {activeQueue.length > 0 && activeConvId && (
+              <div
+                style={{
+                  marginBottom: 8,
+                  padding: '6px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--border-subtle)',
+                  background: 'rgba(99,102,241,0.06)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4
+                }}
+              >
+                <div style={{ fontSize: 11, color: '#a5b4fc', fontWeight: 500 }}>
+                  待发送队列（{activeQueue.length}）· 当前轮次结束后自动发送
+                </div>
+                {activeQueue.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      fontSize: 12,
+                      color: 'var(--text-secondary)'
+                    }}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {item.text || `[${item.filePaths.length} 个附件]`}
+                    </span>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<X size={12} />}
+                      onClick={() => {
+                        setQueuedByConv((prev) => ({
+                          ...prev,
+                          [activeConvId]: (prev[activeConvId] ?? []).filter((q) => q.id !== item.id)
+                        }))
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="dsh-composer-card">
               {attachments.length > 0 && (
                 <Space size={6} wrap>
@@ -1442,14 +1588,37 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                       })
                     }}
                   />
-                  <Button
-                    type="primary"
-                    shape="circle"
-                    size="small"
-                    icon={<Send size={13} />}
-                    loading={sending}
-                    onClick={() => void handleSend()}
-                  />
+                  {isConvRunning && composerEmpty ? (
+                    <Tooltip title="暂停当前调度">
+                      <Button
+                        type="primary"
+                        danger
+                        shape="circle"
+                        size="small"
+                        icon={<Square size={11} fill="currentColor" />}
+                        loading={aborting}
+                        onClick={() => void handleAbort()}
+                      />
+                    </Tooltip>
+                  ) : (
+                    <Tooltip
+                      title={
+                        isConvRunning && !composerEmpty
+                          ? '加入发送队列（当前轮次结束后自动发送）'
+                          : '发送'
+                      }
+                    >
+                      <Button
+                        type="primary"
+                        shape="circle"
+                        size="small"
+                        icon={<Send size={13} />}
+                        loading={sending}
+                        disabled={!isConvRunning && composerEmpty}
+                        onClick={() => void handleSend()}
+                      />
+                    </Tooltip>
+                  )}
                 </Space>
               </div>
             </div>

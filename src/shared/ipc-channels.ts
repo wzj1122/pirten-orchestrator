@@ -23,6 +23,7 @@ export const IPC = {
   PIRTEN_GET_MODEL_STATUS: 'pirten:get-model-status',
   PIRTEN_GET_QUALITY_DETAILS: 'pirten:get-quality-details',
   PIRTEN_RESCUE_SESSION: 'pirten:rescue-session',
+  PIRTEN_GET_SANDBOX_STATUS: 'pirten:sandbox-status',
 
   SUPERVISOR_CREATE: 'supervisor:create',
   SUPERVISOR_UPDATE: 'supervisor:update',
@@ -80,6 +81,7 @@ export const IPC = {
   DSH_DELETE_CONVERSATION: 'dsh:delete-conversation',
   DSH_GET_MESSAGES: 'dsh:get-messages',
   DSH_SEND_QUERY: 'dsh:send-query',
+  DSH_ABORT: 'dsh:abort',
   DSH_SET_PERMISSION: 'dsh:set-permission',
   DSH_SWITCH_MODEL: 'dsh:switch-model',
 

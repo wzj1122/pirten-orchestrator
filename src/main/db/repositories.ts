@@ -21,6 +21,7 @@ import type {
   CreateAccountInput,
   CreateSupervisorInput,
   DshConversation,
+  DshMessageBlock,
   DshMessageItem,
   DshPermissionPreset,
   DshToolCallItem,
@@ -1085,6 +1086,15 @@ export class Repositories {
           toolCalls = []
         }
       }
+      let blocks: DshMessageBlock[] | undefined
+      if (row.blocks_json) {
+        try {
+          const parsed = JSON.parse(String(row.blocks_json))
+          if (Array.isArray(parsed)) blocks = parsed as DshMessageBlock[]
+        } catch {
+          blocks = undefined
+        }
+      }
       return {
         id: String(row.id),
         conversationId: String(row.conversation_id),
@@ -1092,6 +1102,7 @@ export class Repositories {
         content: String(row.content),
         thinking: row.thinking === null || row.thinking === undefined ? null : String(row.thinking),
         toolCalls,
+        ...(blocks && blocks.length > 0 ? { blocks } : {}),
         status: String(row.status) as DshMessageItem['status'],
         createdAt: Number(row.created_at)
       }
@@ -1104,6 +1115,7 @@ export class Repositories {
     content: string
     thinking?: string | null
     toolCalls?: DshToolCallItem[]
+    blocks?: DshMessageBlock[]
     status?: DshMessageItem['status']
     createdAt?: number
     skipTouch?: boolean
@@ -1111,10 +1123,11 @@ export class Repositories {
     const id = newId('dmsg')
     const now = input.createdAt ?? Date.now()
     const toolCalls = input.toolCalls ?? []
+    const blocks = input.blocks ?? []
     const status = input.status ?? 'done'
     this.db.raw.run(
-      `INSERT INTO dsh_messages (id, conversation_id, role, content, thinking, tool_calls_json, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO dsh_messages (id, conversation_id, role, content, thinking, tool_calls_json, blocks_json, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         input.conversationId,
@@ -1122,6 +1135,7 @@ export class Repositories {
         input.content,
         input.thinking ?? null,
         toolCalls.length > 0 ? JSON.stringify(toolCalls) : null,
+        blocks.length > 0 ? JSON.stringify(blocks) : null,
         status,
         now
       ]
@@ -1140,6 +1154,7 @@ export class Repositories {
       content: input.content,
       thinking: input.thinking ?? null,
       toolCalls,
+      ...(blocks.length > 0 ? { blocks } : {}),
       status,
       createdAt: now
     }
@@ -1151,6 +1166,7 @@ export class Repositories {
       content: string
       thinking: string | null
       toolCalls: DshToolCallItem[]
+      blocks: DshMessageBlock[]
       status: DshMessageItem['status']
     }>
   ): void {
@@ -1168,9 +1184,19 @@ export class Repositories {
         currentTools = []
       }
     }
+    let currentBlocks: DshMessageBlock[] = []
+    if (row.blocks_json) {
+      try {
+        const parsed = JSON.parse(String(row.blocks_json))
+        if (Array.isArray(parsed)) currentBlocks = parsed as DshMessageBlock[]
+      } catch {
+        currentBlocks = []
+      }
+    }
     const nextTools = patch.toolCalls ?? currentTools
+    const nextBlocks = patch.blocks ?? currentBlocks
     this.exec(
-      `UPDATE dsh_messages SET content = ?, thinking = ?, tool_calls_json = ?, status = ?
+      `UPDATE dsh_messages SET content = ?, thinking = ?, tool_calls_json = ?, blocks_json = ?, status = ?
        WHERE id = ?`,
       [
         patch.content !== undefined ? patch.content : String(row.content),
@@ -1180,6 +1206,7 @@ export class Repositories {
             ? null
             : String(row.thinking),
         nextTools.length > 0 ? JSON.stringify(nextTools) : null,
+        nextBlocks.length > 0 ? JSON.stringify(nextBlocks) : null,
         patch.status ?? String(row.status),
         id
       ]
