@@ -64,7 +64,7 @@ export class WorktreeManager {
   }
 
   async getWorktreeDiff(worktreePath: string, baseBranch: string, branchName: string): Promise<GitDiffResult> {
-    const statusRes = await runGit(worktreePath, ['status', '--short'])
+    const statusRes = await runGit(worktreePath, ['status', '--short', '--untracked-files=all'])
     let committedDiff = ''
     try {
       const diffRes = await runGit(worktreePath, ['diff', `${baseBranch}...HEAD`])
@@ -73,7 +73,34 @@ export class WorktreeManager {
       committedDiff = ''
     }
     const workingDiffRes = await runGit(worktreePath, ['diff'])
-    const combinedDiff = [committedDiff.trim(), workingDiffRes.stdout.trim()]
+    const untrackedPreviews: string[] = []
+    for (const line of statusRes.stdout.split(/\r?\n/)) {
+      if (!line.startsWith('?? ')) continue
+      const rel = line.slice(3).trim().replace(/^"(.*)"$/, '$1')
+      if (!rel) continue
+      const fullPath = path.join(worktreePath, rel)
+      try {
+        const stat = fs.statSync(fullPath)
+        if (!stat.isFile() || stat.size > 256 * 1024) continue
+        const raw = fs.readFileSync(fullPath)
+        if (raw.includes(0)) continue // skip binary
+        const textLines = raw.toString('utf8').split(/\r?\n/)
+        const previewLines = textLines.slice(0, 120).map((l) => `+${l}`)
+        if (textLines.length > 120) {
+          previewLines.push(`... (共 ${textLines.length} 行，仅预览前 120 行)`)
+        }
+        untrackedPreviews.push(
+          `diff --git a/${rel} b/${rel}\nnew file\n--- /dev/null\n+++ b/${rel}\n${previewLines.join('\n')}`
+        )
+      } catch {
+        // ignore unreadable files
+      }
+    }
+    const combinedDiff = [
+      committedDiff.trim(),
+      workingDiffRes.stdout.trim(),
+      ...untrackedPreviews
+    ]
       .filter(Boolean)
       .join('\n\n')
     const statusShort = statusRes.stdout.trim()

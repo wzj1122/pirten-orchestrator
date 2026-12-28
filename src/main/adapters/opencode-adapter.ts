@@ -146,7 +146,7 @@ export function parseOpenCodeJsonLine(line: string): NormalizedCliEvent | null {
     const text = String(part.text ?? '').trim()
     return {
       kind: 'assistant',
-      summary: (text || 'OpenCode response').slice(0, 260),
+      summary: text || 'OpenCode response',
       rawJson: trimmed,
       externalSessionId: sessionId || undefined,
       assistantTurnDelta: 1

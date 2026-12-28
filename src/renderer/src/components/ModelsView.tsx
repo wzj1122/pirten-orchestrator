@@ -244,7 +244,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({
         </div>
         <Select
           style={{ minWidth: 160 }}
-          value={settings.defaultReasoningEffort ?? 'high'}
+          value={settings.defaultReasoningEffort ?? 'medium'}
           onChange={(v) => {
             void window.pirtenApi
               .updateSettings({ defaultReasoningEffort: v })

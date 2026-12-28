@@ -43,7 +43,7 @@ export function buildCodexConfigToml(account: {
   const wsBaseUrl = escapeTomlString(account.wsBaseUrl)
   const apiKey = escapeTomlString(account.apiKey)
   const modelsUrl = escapeTomlString(`${account.baseUrl.replace(/\/+$/, '')}/models`)
-  const effort = escapeTomlString(account.reasoningEffort || 'high')
+  const effort = escapeTomlString(account.reasoningEffort || 'medium')
   const useWs = account.supportsWebsockets ?? !isLocalHttp
 
   return [
@@ -196,7 +196,7 @@ export function parseCodexJsonLine(line: string): NormalizedCliEvent | null {
     if (payloadType === 'task_complete') {
       return {
         kind: 'assistant',
-        summary: String(payload.last_agent_message ?? 'Assistant task step completed').slice(0, 260),
+        summary: String(payload.last_agent_message ?? 'Assistant task step completed'),
         rawJson: trimmed,
         assistantTurnDelta: 1
       }
@@ -219,7 +219,13 @@ export function parseCodexJsonLine(line: string): NormalizedCliEvent | null {
       itemType === 'tool_call' ||
       itemType === 'file_change'
     ) {
-      const desc = String(item.command ?? item.name ?? itemType).slice(0, 180)
+      const changePath =
+        Array.isArray(item.changes) && item.changes[0] && typeof item.changes[0] === 'object'
+          ? String((item.changes[0] as Record<string, unknown>).path ?? '')
+          : ''
+      const desc = String(
+        item.command ?? item.name ?? item.tool ?? (changePath ? `file_change: ${changePath}` : itemType)
+      )
       if (type === 'item.started') {
         return {
           kind: 'tool_start',
@@ -238,14 +244,27 @@ export function parseCodexJsonLine(line: string): NormalizedCliEvent | null {
       }
     }
 
-    if (itemType === 'agent_message' || itemType === 'reasoning') {
+    if (itemType === 'reasoning') {
       if (type === 'item.completed') {
         const text = String(item.text ?? item.message ?? '').trim()
-        // Per Pirten's real counting rules, intermediate reasoning and agent_message items
+        return {
+          kind: 'thinking',
+          summary: text || 'reasoning completed',
+          rawJson: trimmed,
+          assistantTurnDelta: 0
+        }
+      }
+      return null
+    }
+
+    if (itemType === 'agent_message') {
+      if (type === 'item.completed') {
+        const text = String(item.text ?? item.message ?? '').trim()
+        // Per Pirten's real counting rules, intermediate agent_message items
         // do NOT count as separate API/tool turns (only real tool executions and turn.completed do).
         return {
           kind: 'assistant',
-          summary: (text || `${itemType} completed`).slice(0, 260),
+          summary: text || 'agent_message completed',
           rawJson: trimmed,
           assistantTurnDelta: 0
         }
@@ -322,7 +341,9 @@ export function readCodexRolloutMetrics(
   let totalOutputTokens = 0
   let realUserTurns = 0
   let firstTsMs: number | null = null
+  let callGenStartMs: number | null = null
   const outSamples: Array<{ tsMs: number; totalOut: number }> = []
+  const callSpeeds: number[] = []
 
   try {
     const content = fs.readFileSync(rolloutPath, 'utf8')
@@ -348,6 +369,16 @@ export function readCodexRolloutMetrics(
 
       if (type === 'token_usage_record') {
         apiCalls++
+      } else if (
+        type === 'response_item' &&
+        (payloadType === 'reasoning' ||
+          payloadType === 'function_call' ||
+          (payloadType === 'message' && payload.role === 'assistant'))
+      ) {
+        // Track start of model generation for the current API call (excludes TTFT / tool execution time)
+        if (tsMs !== null && callGenStartMs === null) {
+          callGenStartMs = tsMs
+        }
       } else if (type === 'event_msg' && payloadType === 'token_count') {
         const info = (
           payload.info && typeof payload.info === 'object' ? payload.info : {}
@@ -368,6 +399,15 @@ export function readCodexRolloutMetrics(
         if (Number(lastUsage.cached_input_tokens ?? 0) >= 0 && lastUsage.cached_input_tokens !== undefined) {
           latestCachedInputTokens = Number(lastUsage.cached_input_tokens)
         }
+        const lastOut = Number(lastUsage.output_tokens ?? 0)
+        if (lastOut > 0 && tsMs !== null && callGenStartMs !== null) {
+          const genSec = (tsMs - callGenStartMs) / 1000
+          if (genSec >= 0.15) {
+            callSpeeds.push(lastOut / genSec)
+          }
+        }
+        callGenStartMs = null
+
         const curTotalOut = Number(totalUsage.output_tokens ?? 0)
         if (curTotalOut > 0) {
           totalOutputTokens = curTotalOut
@@ -390,19 +430,20 @@ export function readCodexRolloutMetrics(
   }
 
   let outputTokensPerSec = 0
-  if (outSamples.length >= 2) {
-    const last = outSamples[outSamples.length - 1]
-    const windowStart = last.tsMs - 60_000
-    let base = outSamples[outSamples.length - 2]
-    for (let i = outSamples.length - 2; i >= 0; i--) {
-      if (outSamples[i].tsMs >= windowStart) {
-        base = outSamples[i]
-      } else {
-        break
-      }
+  if (callSpeeds.length > 0) {
+    // Use latest 2 calls weighted toward the newest to reflect real generation speed (like Magpie)
+    const latest = callSpeeds[callSpeeds.length - 1]
+    if (callSpeeds.length >= 2) {
+      const prev = callSpeeds[callSpeeds.length - 2]
+      outputTokensPerSec = Math.round((latest * 0.7 + prev * 0.3) * 10) / 10
+    } else {
+      outputTokensPerSec = Math.round(latest * 10) / 10
     }
-    const deltaSec = (last.tsMs - base.tsMs) / 1000
-    const deltaOut = last.totalOut - base.totalOut
+  } else if (outSamples.length >= 2) {
+    const last = outSamples[outSamples.length - 1]
+    const prev = outSamples[outSamples.length - 2]
+    const deltaSec = (last.tsMs - prev.tsMs) / 1000
+    const deltaOut = last.totalOut - prev.totalOut
     if (deltaSec >= 0.5 && deltaOut > 0) {
       outputTokensPerSec = Math.round((deltaOut / deltaSec) * 10) / 10
     }
@@ -576,7 +617,7 @@ export class CodexAdapter implements CliAdapter {
 
       const rolloutPollTimer = setInterval(() => {
         syncRolloutNow(true)
-      }, 2000)
+      }, 1000)
       rolloutPollTimer.unref?.()
 
       const handleAbort = () => {

@@ -726,7 +726,7 @@ export class Repositories {
         JSON.stringify(input.acceptanceCriteria),
         input.cliType,
         input.model ?? null,
-        input.reasoningEffort ?? 'high',
+        input.reasoningEffort ?? 'medium',
         input.status ?? 'queued',
         now,
         now
@@ -798,7 +798,7 @@ export class Repositories {
       acceptanceCriteria: JSON.parse(String(row.acceptance_criteria_json || '[]')),
       cliType: String(row.cli_type) as CliType,
       model: row.model === null || row.model === undefined ? null : String(row.model),
-      reasoningEffort: (row.reasoning_effort ? String(row.reasoning_effort) : 'high') as ReasoningEffort,
+      reasoningEffort: (row.reasoning_effort ? String(row.reasoning_effort) : 'medium') as ReasoningEffort,
       status: String(row.status) as TaskStatus,
       worktreePath: row.worktree_path === null ? null : String(row.worktree_path),
       branchName: row.branch_name === null ? null : String(row.branch_name),

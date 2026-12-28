@@ -312,22 +312,82 @@ function extractWorkerToolDetail(event: SessionEvent): string | undefined {
           parts.push(`→ ${item.output.trim()}`)
         }
         if (parts.length > 0) {
-          const joined = parts.join('\n')
-          return joined.length > 4000 ? `${joined.slice(0, 4000)}\n… (已截断)` : joined
+          return parts.join('\n')
         }
       }
-      const pretty = JSON.stringify(parsed, null, 2)
-      return pretty.length > 4000 ? `${pretty.slice(0, 4000)}\n… (已截断)` : pretty
+      return JSON.stringify(parsed, null, 2)
     } catch {
-      return event.rawJson.length > 4000 ? `${event.rawJson.slice(0, 4000)}\n… (已截断)` : event.rawJson
+      return event.rawJson
     }
   }
   const summary = event.summary.trim()
   return summary || undefined
 }
 
+function isLegacyReasoningEvent(e: SessionEvent): boolean {
+  if (e.kind === 'thinking') return true
+  if (e.kind === 'assistant' && e.rawJson) {
+    try {
+      const parsed = JSON.parse(e.rawJson) as Record<string, unknown>
+      const item =
+        parsed.item && typeof parsed.item === 'object'
+          ? (parsed.item as Record<string, unknown>)
+          : null
+      if (item?.type === 'reasoning') return true
+    } catch {
+      // ignore
+    }
+  }
+  return false
+}
+
+function extractReadableToolLabel(e: SessionEvent, fallback: string): string {
+  if (fallback && fallback !== 'tool_call') return fallback
+  if (e.rawJson) {
+    try {
+      const parsed = JSON.parse(e.rawJson) as Record<string, unknown>
+      const item =
+        parsed.item && typeof parsed.item === 'object'
+          ? (parsed.item as Record<string, unknown>)
+          : null
+      if (item) {
+        const candidate = item.command ?? item.name ?? item.tool
+        if (typeof candidate === 'string' && candidate.trim()) {
+          return candidate.trim()
+        }
+        if (Array.isArray(item.changes) && item.changes[0] && typeof item.changes[0] === 'object') {
+          const p = (item.changes[0] as Record<string, unknown>).path
+          if (typeof p === 'string' && p) return `file_change: ${p}`
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return fallback || 'tool'
+}
+
+type GitStatusEntry = { code: string; label: string; color: string; filePath: string }
+
+function parseGitStatusEntries(statusShort: string): GitStatusEntry[] {
+  return statusShort
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter(Boolean)
+    .map((line) => {
+      const code = line.slice(0, 2)
+      const filePath = line.slice(3).trim()
+      if (code === '??') return { code, label: '新增', color: 'green', filePath }
+      if (code.includes('D')) return { code, label: '删除', color: 'red', filePath }
+      if (code.includes('R')) return { code, label: '重命名', color: 'purple', filePath }
+      if (code.includes('A')) return { code, label: '暂存', color: 'green', filePath }
+      return { code, label: '修改', color: 'blue', filePath }
+    })
+}
+
 type TimelineBlock =
   | { id: string; type: 'user'; text: string }
+  | { id: string; type: 'thinking'; text: string }
   | { id: string; type: 'assistant'; text: string }
   | { id: string; type: 'tool_group'; items: TimelineToolItem[]; running: boolean }
   | { id: string; type: 'system'; text: string }
@@ -356,8 +416,8 @@ function buildTimelineBlocks(events: SessionEvent[]): TimelineBlock[] {
   for (const e of events) {
     if (e.kind === 'token_usage') continue
     if (e.kind === 'tool_start' || e.kind === 'tool_end') {
-      const label = cleanToolLabel(e.summary)
-      if (!label || label === 'tool_call') continue
+      const label = extractReadableToolLabel(e, cleanToolLabel(e.summary))
+      if (!label) continue
       if (!activeGroup) {
         activeGroup = { id: `tg_${e.id}`, type: 'tool_group', items: [], running: false }
       }
@@ -383,11 +443,17 @@ function buildTimelineBlocks(events: SessionEvent[]): TimelineBlock[] {
     flushGroup()
     if (e.kind === 'user') {
       blocks.push({ id: e.id, type: 'user', text: e.summary })
+    } else if (isLegacyReasoningEvent(e)) {
+      const text = e.summary.trim()
+      if (!text) continue
+      const prev = blocks[blocks.length - 1]
+      if (prev && prev.type === 'thinking') prev.text = `${prev.text}\n\n${text}`
+      else blocks.push({ id: e.id, type: 'thinking', text })
     } else if (e.kind === 'assistant') {
       const text = e.summary.trim()
       if (!text) continue
       const prev = blocks[blocks.length - 1]
-      if (prev && prev.type === 'assistant') prev.text = `${prev.text}\n${text}`
+      if (prev && prev.type === 'assistant') prev.text = `${prev.text}\n\n${text}`
       else blocks.push({ id: e.id, type: 'assistant', text })
     } else if (e.kind === 'error') {
       blocks.push({ id: e.id, type: 'error', text: e.summary })
@@ -456,6 +522,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [expandedChatTools, setExpandedChatTools] = useState<Set<string>>(() => new Set())
   const [expandedChatToolDetails, setExpandedChatToolDetails] = useState<Set<string>>(() => new Set())
   const [expandedWorkerToolDetails, setExpandedWorkerToolDetails] = useState<Set<string>>(() => new Set())
+  const [expandedWorkerThinking, setExpandedWorkerThinking] = useState<Set<string>>(() => new Set())
   const [expandedSystemNotices, setExpandedSystemNotices] = useState<Set<string>>(() => new Set())
   const eventsEndRef = useRef<HTMLDivElement | null>(null)
 
@@ -1254,17 +1321,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
           {/* Native Composer */}
           <div style={{ padding: '12px 24px 18px', borderTop: '1px solid var(--border-subtle)', background: 'var(--bg-panel)' }}>
-            <div
-              style={{
-                border: '1px solid var(--border-strong)',
-                borderRadius: 12,
-                background: 'var(--bg-surface)',
-                padding: '10px 12px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8
-              }}
-            >
+            <div className="dsh-composer-card">
               {attachments.length > 0 && (
                 <Space size={6} wrap>
                   {attachments.map((file) => (
@@ -1282,6 +1339,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               )}
 
               <Input.TextArea
+                className="dsh-composer-input"
+                spellCheck={false}
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}
                 onKeyDown={(e) => {
@@ -1290,10 +1349,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     void handleSend()
                   }
                 }}
-                autoSize={{ minRows: 2, maxRows: 6 }}
+                autoSize={{ minRows: 2, maxRows: 8 }}
                 variant="borderless"
                 placeholder="描述你想构建的内容（Enter 发送，Shift+Enter 换行）"
-                style={{ padding: 0, fontSize: 13 }}
               />
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
@@ -1697,12 +1755,47 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             />
 
             {inspectViewMode === 'diff' ? (
-              <div style={{ flex: 1, minHeight: 180, overflowY: 'auto' }}>
-                <pre className="diff-box" style={{ minHeight: 180, whiteSpace: 'pre-wrap' }}>
-                  {inspectDiff
-                    ? `${inspectDiff.statusShort || '(无改动)'}${inspectDiff.diff ? `\n\n${inspectDiff.diff.slice(0, 12000)}` : ''}`
-                    : '暂无 Diff 信息，可点击右上角「刷新 Diff」。'}
-                </pre>
+              <div style={{ flex: 1, minHeight: 180, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto' }}>
+                {inspectDiff ? (
+                  <>
+                    {inspectDiff.statusShort ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {parseGitStatusEntries(inspectDiff.statusShort).map((entry, idx) => (
+                          <div
+                            key={`${entry.filePath}-${idx}`}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '4px 8px',
+                              borderRadius: 6,
+                              background: 'rgba(255,255,255,0.03)',
+                              fontSize: 12
+                            }}
+                          >
+                            <Tag color={entry.color} style={{ margin: 0, flexShrink: 0 }}>
+                              {entry.label}
+                            </Tag>
+                            <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)', wordBreak: 'break-all' }}>
+                              {entry.filePath}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>当前无未提交改动</div>
+                    )}
+                    {inspectDiff.diff && (
+                      <pre className="diff-box" style={{ minHeight: 160, whiteSpace: 'pre-wrap' }}>
+                        {inspectDiff.diff}
+                      </pre>
+                    )}
+                  </>
+                ) : (
+                  <pre className="diff-box" style={{ minHeight: 180, whiteSpace: 'pre-wrap' }}>
+                    暂无 Diff 信息，可点击右上角「刷新 Diff」。
+                  </pre>
+                )}
               </div>
             ) : inspectViewMode === 'raw' ? (
               <div style={{ flex: 1, minHeight: 180, display: 'flex', flexDirection: 'column', gap: 4, overflowY: 'auto', padding: 8, borderRadius: 8, background: '#0c0d12', border: '1px solid var(--border-subtle)' }}>
@@ -1738,6 +1831,36 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                           >
                             {isOpen ? '收起指令' : '展开全部指令'}
                           </button>
+                        )}
+                      </div>
+                    )
+                  }
+                  if (block.type === 'thinking') {
+                    const isOpen = expandedWorkerThinking.has(block.id)
+                    return (
+                      <div key={block.id} className="wt-tool-group">
+                        <button
+                          type="button"
+                          className="wt-tool-group-header"
+                          onClick={() => {
+                            setExpandedWorkerThinking((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(block.id)) next.delete(block.id)
+                              else next.add(block.id)
+                              return next
+                            })
+                          }}
+                        >
+                          <span className="wt-tool-group-title">
+                            <Sparkles size={12} color="#818cf8" />
+                            <span>思考过程</span>
+                          </span>
+                          {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        </button>
+                        {isOpen && (
+                          <div className="wt-thinking-body" style={{ whiteSpace: 'pre-wrap' }}>
+                            {block.text}
+                          </div>
                         )}
                       </div>
                     )

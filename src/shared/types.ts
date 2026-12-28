@@ -69,6 +69,7 @@ export type SessionEventKind =
   | 'system'
   | 'user'
   | 'assistant'
+  | 'thinking'
   | 'tool_start'
   | 'tool_end'
   | 'token_usage'

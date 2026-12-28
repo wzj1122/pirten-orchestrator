@@ -98,7 +98,7 @@ export function parseGeminiJsonLine(line: string): NormalizedCliEvent | null {
       const isDelta = Boolean(parsed.delta)
       return {
         kind: 'assistant',
-        summary: (text || 'Gemini response').slice(0, 260),
+        summary: text || 'Gemini response',
         rawJson: trimmed,
         externalSessionId: sessionId || undefined,
         assistantTurnDelta: isDelta ? 0 : 1

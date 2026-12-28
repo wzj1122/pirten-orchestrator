@@ -625,11 +625,10 @@ button:focus-visible,
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 11px;
-  line-height: 1.45;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 280px;
-  overflow-y: auto;
+  overflow-x: auto;
 }
 
 /* DSH-style 1-line collapsible context & compaction notices */
@@ -1085,6 +1084,39 @@ button:focus-visible,
 }
 
 /* Markdown Body */
+.dsh-composer-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s ease;
+}
+
+.dsh-composer-card:focus-within {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.dsh-composer-input,
+.dsh-composer-input:hover,
+.dsh-composer-input:focus,
+.dsh-composer-input:focus-within,
+.dsh-composer-input textarea,
+.dsh-composer-input textarea:hover,
+.dsh-composer-input textarea:focus {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  font-size: 13px !important;
+  line-height: 1.6 !important;
+  color: var(--text) !important;
+  resize: none !important;
+}
+
 .md-body {
   font-size: 13px;
   line-height: 1.65;
