@@ -58,6 +58,8 @@ export const IPC = {
 
   SYSTEM_CHECK_ENV: 'system:check-env',
   SYSTEM_CHECK_CLI_UPDATES: 'system:check-cli-updates',
+  SYSTEM_CHECK_APP_UPDATE: 'system:check-app-update',
+  SYSTEM_OPEN_RELEASE_URL: 'system:open-release-url',
   SYSTEM_TEST_MIRRORS: 'system:test-mirrors',
   SYSTEM_INSTALL_CLI: 'system:install-cli',
   SYSTEM_AUTO_SETUP: 'system:auto-setup',

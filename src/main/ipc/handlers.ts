@@ -38,6 +38,7 @@ import {
   probeNpmRegistries
 } from '../adapters/runtime-bootstrap'
 import { AdapterRegistry } from '../adapters/registry'
+import { checkAppUpdate, openReleaseUrl } from '../update/app-updater'
 import { Repositories } from '../db/repositories'
 import { DshRuntimeManager } from '../dsh/dsh-runtime'
 import { WorktreeManager } from '../git/worktree-manager'
@@ -384,6 +385,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       geminiBinaryPath: s.geminiBinaryPath
     })
   })
+  ipcMain.handle(IPC.SYSTEM_CHECK_APP_UPDATE, () => checkAppUpdate())
+  ipcMain.handle(IPC.SYSTEM_OPEN_RELEASE_URL, (_evt, url: string) => openReleaseUrl(url))
   ipcMain.handle(IPC.SYSTEM_CHECK_CLI_UPDATES, async (_evt, registryUrl?: string) => {
     const s = repos.getSettings()
     const env = await adapters.checkEnvironment({

@@ -29,6 +29,10 @@
 | Debian / Ubuntu | `*.deb` |
 | Fedora / RHEL / openSUSE | `*.rpm` |
 
+## 软件更新
+
+软件启动时会自动检查 GitHub Releases，有新版本会弹出提示；也可以在「环境与设置」顶部点「检查更新」，再点「下载新版本」跳转下载。
+
 ## 前置条件
 
 1. Git
@@ -44,10 +48,12 @@
 一条命令完成：构建全部安装包 → 提交并推送代码 → 创建 GitHub Release → 上传安装包与校验文件。
 
 ```bash
-scripts/release.sh 0.12.0 --notes "更新说明"   # 改版本号并发布
+scripts/release.sh 0.1.2-beta.1 --notes "更新说明"   # 改版本号并发布（带 -beta 自动标为预发布）
 scripts/release.sh --skip-build                 # 不重新构建，只重传 dist/ 里的包
 scripts/release.sh --help                       # 全部选项（--no-push、--draft 等）
 ```
+
+版本号使用 semver，如 `0.1.1-beta.1`（不能含下划线）。软件内的「检查更新」读取本仓库 Releases 里最新的一条（含预发布），所以**仓库必须是 Public 才能检测到更新**。
 
 前置条件：`node`、`pnpm`、`git`、`podman`（Windows 安装版 / 便携版与 rpm 需在 Wine 容器里构建，首次会拉取镜像），以及已登录的 GitHub 凭据（`~/.git-credentials` 或环境变量 `GITHUB_TOKEN`）。
 

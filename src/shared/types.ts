@@ -404,6 +404,17 @@ export interface CloseRequestEvent {
   currentBehavior: CloseBehavior
 }
 
+export interface AppUpdateInfo {
+  currentVersion: string
+  latestVersion: string | null
+  hasUpdate: boolean
+  prerelease: boolean
+  releaseUrl: string
+  downloadUrl: string | null
+  notes: string
+  error: string | null
+}
+
 export interface CliUpdateInfo {
   latestVersion: string | null
   hasUpdate: boolean

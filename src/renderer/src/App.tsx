@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Button, Modal, Radio, Space, message } from 'antd'
+import { Button, Modal, Radio, Space, message, notification } from 'antd'
 import { Bot, Cpu, KeyRound, MessageSquare, Settings, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { PIRTEN_HARD_MAX_INPUT_TOKENS, PIRTEN_HARD_MAX_TURNS } from '@shared/pirten-rules'
 import type {
@@ -68,6 +68,22 @@ export default function App() {
     })
     void window.pirtenApi.dshGetStatus().then(setDshState).catch(() => {})
     refreshEnv()
+    void window.pirtenApi
+      .checkAppUpdate()
+      .then((u) => {
+        if (!u.hasUpdate) return
+        notification.info({
+          message: `发现新版本 ${u.latestVersion}`,
+          description: '点击下载，或在「环境与设置」中查看。',
+          btn: (
+            <Button size="small" type="primary" onClick={() => void window.pirtenApi.openReleaseUrl(u.downloadUrl ?? u.releaseUrl)}>
+              下载
+            </Button>
+          ),
+          duration: 12
+        })
+      })
+      .catch(() => {})
 
     const offState = window.pirtenApi.onStateChanged((next) => setSnapshot(next))
     const offDsh = window.pirtenApi.onDshStatus((next) => setDshState(next))

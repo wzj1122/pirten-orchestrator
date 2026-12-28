@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc-channels'
 import type {
   AccountRecord,
+  AppUpdateInfo,
   AppSettings,
   AppSnapshot,
   AutoSetupInput,
@@ -115,6 +116,8 @@ export interface PirtenApi {
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>
   checkEnvironment(): Promise<EnvironmentCheckResult>
   checkCliUpdates(registryUrl?: string): Promise<Record<InstallTarget, CliUpdateInfo>>
+  checkAppUpdate(): Promise<AppUpdateInfo>
+  openReleaseUrl(url: string): Promise<boolean>
   testMirrors(): Promise<MirrorSpeedTestResult>
   installCli(target: InstallTarget, options?: InstallOptions): Promise<CliInstallResult>
   runAutoSetup(input: AutoSetupInput): Promise<AutoSetupResult>
@@ -212,6 +215,8 @@ const api: PirtenApi = {
   updateSettings: (patch) => ipcRenderer.invoke(IPC.SETTINGS_UPDATE, patch),
   checkEnvironment: () => ipcRenderer.invoke(IPC.SYSTEM_CHECK_ENV),
   checkCliUpdates: (registryUrl) => ipcRenderer.invoke(IPC.SYSTEM_CHECK_CLI_UPDATES, registryUrl),
+  checkAppUpdate: () => ipcRenderer.invoke(IPC.SYSTEM_CHECK_APP_UPDATE),
+  openReleaseUrl: (url) => ipcRenderer.invoke(IPC.SYSTEM_OPEN_RELEASE_URL, url),
   testMirrors: () => ipcRenderer.invoke(IPC.SYSTEM_TEST_MIRRORS),
   installCli: (target, options) => ipcRenderer.invoke(IPC.SYSTEM_INSTALL_CLI, target, options),
   runAutoSetup: (input) => ipcRenderer.invoke(IPC.SYSTEM_AUTO_SETUP, input),

@@ -3,6 +3,7 @@ import { Button, Input, InputNumber, Select, Space, Switch, Tag, message } from 
 import { Compass, Gauge, RefreshCw } from 'lucide-react'
 import type {
   AppSettings,
+  AppUpdateInfo,
   CliType,
   CliUpdateInfo,
   EnvironmentCheckResult,
@@ -39,6 +40,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [registryChoice, setRegistryChoice] = useState<string>('auto')
   const [updateInfo, setUpdateInfo] = useState<Partial<Record<InstallTarget, CliUpdateInfo>>>({})
   const [checkingUpdates, setCheckingUpdates] = useState(false)
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null)
+  const [checkingApp, setCheckingApp] = useState(false)
+
+  const runAppUpdateCheck = () => {
+    setCheckingApp(true)
+    void window.pirtenApi
+      .checkAppUpdate()
+      .then((res) => {
+        setAppUpdate(res)
+        if (res.error) void message.warning(`检查更新失败：${res.error}`)
+        else if (!res.hasUpdate) void message.success('已是最新版本')
+      })
+      .catch(() => {})
+      .finally(() => setCheckingApp(false))
+  }
+
+  useEffect(() => {
+    void window.pirtenApi.checkAppUpdate().then(setAppUpdate).catch(() => {})
+  }, [])
 
   const runMirrorTest = () => {
     setTestingMirrors(true)
@@ -91,6 +111,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="page-scroll">
+      <div className="cli-card" style={{ marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <Space size={8} wrap>
+          <strong style={{ fontSize: 13.5 }}>软件更新</strong>
+          <span className="tabular" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+            当前版本 {appUpdate?.currentVersion ?? '—'}
+          </span>
+          {appUpdate?.hasUpdate ? (
+            <Tag color="processing" style={{ margin: 0 }}>
+              有新版本 {appUpdate.latestVersion}
+              {appUpdate.prerelease ? '（测试版）' : ''}
+            </Tag>
+          ) : appUpdate && !appUpdate.error ? (
+            <Tag color="green" style={{ margin: 0 }}>已是最新</Tag>
+          ) : null}
+        </Space>
+        <Space size={6}>
+          <Button size="small" icon={<RefreshCw size={12} />} loading={checkingApp} onClick={runAppUpdateCheck}>
+            检查更新
+          </Button>
+          {appUpdate?.hasUpdate && (
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => void window.pirtenApi.openReleaseUrl(appUpdate.downloadUrl ?? appUpdate.releaseUrl)}
+            >
+              下载新版本
+            </Button>
+          )}
+          <Button size="small" onClick={() => void window.pirtenApi.openReleaseUrl('https://github.com/wzj1122/pirten-orchestrator/releases')}>
+            发布页
+          </Button>
+        </Space>
+      </div>
+
       <div className="page-head">
         <div>
           <h1>环境与设置</h1>

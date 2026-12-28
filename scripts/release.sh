@@ -11,6 +11,8 @@
 #   --draft              创建为草稿 Release（不对外可见，需要在网页确认发布）
 #   -h, --help           显示帮助
 #
+# 版本号用 semver，例如 0.1.1-beta.1（不能含下划线）；带 -beta 之类后缀会自动标为预发布。
+#
 # 示例：
 #   scripts/release.sh 0.12.0 --notes "修复账号池冷却时间"
 #   scripts/release.sh --skip-build          # 重新上传当前版本
@@ -30,7 +32,7 @@ while [ $# -gt 0 ]; do
     --skip-build) SKIP_BUILD=1; shift ;;
     --no-push) NO_PUSH=1; shift ;;
     --draft) DRAFT=true; shift ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n "2,22p" "$0"; exit 0 ;;
     -*) echo "未知选项：$1" >&2; exit 1 ;;
     *) VERSION="$1"; shift ;;
   esac
@@ -51,6 +53,7 @@ if [ -n "$VERSION" ]; then
 fi
 VERSION=$(node -p "require('./package.json').version")
 TAG="v$VERSION"
+case "$VERSION" in *-*) PRERELEASE=true ;; *) PRERELEASE=false ;; esac  # 带 -beta 等后缀的版本标记为预发布
 echo "==> 发布 $TAG"
 
 # ---- 构建 ----
@@ -88,7 +91,7 @@ if [ -n "$OLD" ]; then
   api -X DELETE "https://api.github.com/repos/$REPO/releases/$OLD" -o /dev/null
   api -X DELETE "https://api.github.com/repos/$REPO/git/refs/tags/$TAG" -o /dev/null || true
 fi
-BODY=$(node -e "console.log(JSON.stringify({tag_name:'$TAG',target_commitish:'main',name:'Pirten Orchestrator $TAG',body:process.argv[1]+'\n\n校验：SHA256SUMS.txt。Windows 安装包未签名，首次运行可能出现 SmartScreen 提示。',draft:$DRAFT}))" "$NOTES")
+BODY=$(node -e "console.log(JSON.stringify({tag_name:'$TAG',target_commitish:'main',name:'Pirten Orchestrator $TAG',body:process.argv[1]+'\n\n校验：SHA256SUMS.txt。Windows 安装包未签名，首次运行可能出现 SmartScreen 提示。',draft:$DRAFT,prerelease:$PRERELEASE}))" "$NOTES")
 RID=$(api -X POST "https://api.github.com/repos/$REPO/releases" -d "$BODY" | node -pe "const r=JSON.parse(require('fs').readFileSync(0));if(!r.id){console.error(JSON.stringify(r));process.exit(1)}r.id")
 echo "==> Release id=$RID，开始上传"
 for f in "${ASSETS[@]}"; do
