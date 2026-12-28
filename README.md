@@ -31,6 +31,24 @@
 本仓库公开 UI、CLI 适配器、Git Worktree 管理、密钥隔离等通用部分。
 核心调度逻辑（`orchestrator/`、`supervisor/`、`pirten/`、`dsh/`、`mcp/` 及规则文件）仅以编译后的安装包形式发布，因此本仓库无法直接完整构建。
 
+## 发布新版本（维护者）
+
+一条命令完成：构建全部安装包 → 提交并推送代码 → 创建 GitHub Release → 上传安装包与校验文件。
+
+```bash
+scripts/release.sh 0.12.0 --notes "更新说明"   # 改版本号并发布
+scripts/release.sh --skip-build                 # 不重新构建，只重传 dist/ 里的包
+scripts/release.sh --help                       # 全部选项（--no-push、--draft 等）
+```
+
+前置条件：`node`、`pnpm`、`git`、`podman`（Windows 安装版 / 便携版与 rpm 需在 Wine 容器里构建，首次会拉取镜像），以及已登录的 GitHub 凭据（`~/.git-credentials` 或环境变量 `GITHUB_TOKEN`）。
+
+注意：
+- 受保护的核心目录由 `.gitignore` 排除，`git add -A` 不会把它们提交上去；新增需要保密的文件请先加进 `.gitignore`。
+- 同一版本号重复发布会删除并重建该 Release。
+- 目前只构建 x64；Windows 包未签名。
+- 仓库为私有时 Release 也是私有；公开请在 GitHub 的 Settings 中改为 Public。
+
 ## 许可
 
 © wzj1122，保留所有权利。安装包可免费使用，未经许可不得反编译、修改后再分发。详见 [LICENSE](LICENSE)。
