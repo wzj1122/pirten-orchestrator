@@ -443,7 +443,7 @@ export interface AppSettings {
   claudeBinaryPath: string
   opencodeBinaryPath: string
   geminiBinaryPath?: string
-  geminiCliPreference?: 'gemini-cli' | 'opencode' | 'claude-code'
+  geminiCliPreference?: 'gemini-cli' | 'opencode'
   defaultCliType: CliType
   worktreeBaseDir: string
   handoffTurnThreshold: number
