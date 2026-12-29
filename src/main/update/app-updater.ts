@@ -40,6 +40,16 @@ export function canUseAutoUpdater(): boolean {
   return false
 }
 
+/** 未显式配置时，当前为测试版（带 `-`）默认接收 Beta，正式版默认仅接收正式版。 */
+export function resolveAllowPrerelease(setting?: boolean): boolean {
+  return typeof setting === 'boolean' ? setting : getAppVersion().includes('-')
+}
+
+export function setAutoUpdaterPrerelease(allow: boolean): void {
+  if (!autoUpdaterInitialized && !canUseAutoUpdater()) return
+  autoUpdater.allowPrerelease = allow
+}
+
 export function initAutoUpdater(onProgress: (progress: AppUpdateProgress) => void): void {
   if (autoUpdaterInitialized || !canUseAutoUpdater()) return
   autoUpdaterInitialized = true
@@ -78,7 +88,9 @@ export function initAutoUpdater(onProgress: (progress: AppUpdateProgress) => voi
   })
 }
 
-export async function downloadAppUpdate(): Promise<{ ok: boolean; error?: string }> {
+export async function downloadAppUpdate(options?: {
+  allowPrerelease?: boolean
+}): Promise<{ ok: boolean; error?: string }> {
   if (!canUseAutoUpdater()) {
     return {
       ok: false,
@@ -86,6 +98,7 @@ export async function downloadAppUpdate(): Promise<{ ok: boolean; error?: string
     }
   }
   try {
+    autoUpdater.allowPrerelease = resolveAllowPrerelease(options?.allowPrerelease)
     await autoUpdater.checkForUpdates()
     await autoUpdater.downloadUpdate()
     return { ok: true }
@@ -170,8 +183,11 @@ function pickAsset(assets: GithubAsset[]): string | null {
   return null
 }
 
-export async function checkAppUpdate(): Promise<AppUpdateInfo> {
+export async function checkAppUpdate(options?: {
+  allowPrerelease?: boolean
+}): Promise<AppUpdateInfo> {
   const current = getAppVersion()
+  const allowPrerelease = resolveAllowPrerelease(options?.allowPrerelease)
   const base: AppUpdateInfo = {
     currentVersion: current,
     latestVersion: null,
@@ -192,7 +208,9 @@ export async function checkAppUpdate(): Promise<AppUpdateInfo> {
       return { ...base, error: '未找到发布信息（仓库可能尚未公开）' }
     }
     if (!res.ok) return { ...base, error: `GitHub 返回 HTTP ${res.status}` }
-    const releases = ((await res.json()) as GithubRelease[]).filter((r) => !r.draft)
+    const releases = ((await res.json()) as GithubRelease[]).filter(
+      (r) => !r.draft && (allowPrerelease || !r.prerelease)
+    )
     if (!releases.length) return base
     const latest = releases.reduce((best, r) => (compareVersions(r.tag_name, best.tag_name) > 0 ? r : best))
     return {

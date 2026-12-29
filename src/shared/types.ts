@@ -467,6 +467,7 @@ export interface AppSettings {
   auxiliarySupervisorId?: string | null
   auxiliaryModel?: string | null
   autoRescueCoolingFailures?: boolean
+  receiveBetaUpdates?: boolean
 }
 
 export type DshPermissionPreset = 'danger-full-access' | 'workspace-write' | 'read-only'

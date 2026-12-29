@@ -185,7 +185,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Tag color="green" style={{ margin: 0 }}>已是最新</Tag>
           ) : null}
         </Space>
-        <Space size={6}>
+        <Space size={6} wrap>
+          <Space size={6} style={{ marginRight: 6 }}>
+            <Switch
+              size="small"
+              loading={updating}
+              checked={
+                typeof settings.receiveBetaUpdates === 'boolean'
+                  ? settings.receiveBetaUpdates
+                  : Boolean((appUpdate?.currentVersion ?? appVersion ?? '').includes('-'))
+              }
+              onChange={(checked) => {
+                void update({ receiveBetaUpdates: checked }).then(() => {
+                  runAppUpdateCheck()
+                })
+              }}
+            />
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              接收测试版（Beta）更新
+            </span>
+          </Space>
           <Button size="small" icon={<RefreshCw size={12} />} loading={checkingApp} onClick={runAppUpdateCheck}>
             检查更新
           </Button>

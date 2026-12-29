@@ -47,7 +47,9 @@ import {
   downloadAppUpdate,
   getAppVersion,
   installAppUpdate,
-  openReleaseUrl
+  openReleaseUrl,
+  resolveAllowPrerelease,
+  setAutoUpdaterPrerelease
 } from '../update/app-updater'
 import { getLogsDir } from '../utils/logger'
 import { openSafeLink } from '../utils/open-link'
@@ -395,6 +397,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     ) {
       void dshRuntime.restart()
     }
+    if (patch.receiveBetaUpdates !== undefined) {
+      setAutoUpdaterPrerelease(resolveAllowPrerelease(next.receiveBetaUpdates))
+    }
     return next
   })
   ipcMain.handle(IPC.SYSTEM_CHECK_ENV, async () => {
@@ -414,8 +419,16 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       }
     }
   })
-  ipcMain.handle(IPC.SYSTEM_CHECK_APP_UPDATE, () => checkAppUpdate())
-  ipcMain.handle(IPC.SYSTEM_DOWNLOAD_APP_UPDATE, () => downloadAppUpdate())
+  ipcMain.handle(IPC.SYSTEM_CHECK_APP_UPDATE, () =>
+    checkAppUpdate({
+      allowPrerelease: resolveAllowPrerelease(repos.getSettings().receiveBetaUpdates)
+    })
+  )
+  ipcMain.handle(IPC.SYSTEM_DOWNLOAD_APP_UPDATE, () =>
+    downloadAppUpdate({
+      allowPrerelease: resolveAllowPrerelease(repos.getSettings().receiveBetaUpdates)
+    })
+  )
   ipcMain.handle(IPC.SYSTEM_INSTALL_APP_UPDATE, () => installAppUpdate())
   ipcMain.handle(IPC.SYSTEM_OPEN_RELEASE_URL, (_evt, url: string) => openReleaseUrl(url))
   ipcMain.handle(IPC.SYSTEM_OPEN_LINK, (_evt, href: string) => openSafeLink(href))
