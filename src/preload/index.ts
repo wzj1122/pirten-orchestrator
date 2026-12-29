@@ -146,6 +146,7 @@ export interface PirtenApi {
   }): Promise<{ ok: boolean; userMessage: DshMessageItem; error?: string }>
   dshAbort(conversationId: string): Promise<{ ok: boolean; error?: string }>
   dshSetPermission(input: { conversationId: string; preset: DshPermissionPreset }): Promise<DshConversation>
+  dshSetWorkspace(input: { conversationId: string; workspaceDir: string }): Promise<DshConversation>
   dshSwitchModel(input: { profileId: string; model?: string }): Promise<DshRuntimeState>
 
   onStateChanged(callback: (snapshot: AppSnapshot) => void): () => void
@@ -251,6 +252,7 @@ const api: PirtenApi = {
   dshSendQuery: (input) => ipcRenderer.invoke(IPC.DSH_SEND_QUERY, input),
   dshAbort: (conversationId) => ipcRenderer.invoke(IPC.DSH_ABORT, conversationId),
   dshSetPermission: (input) => ipcRenderer.invoke(IPC.DSH_SET_PERMISSION, input),
+  dshSetWorkspace: (input) => ipcRenderer.invoke(IPC.DSH_SET_WORKSPACE, input),
   dshSwitchModel: (input) => ipcRenderer.invoke(IPC.DSH_SWITCH_MODEL, input),
 
   onStateChanged: (callback) => {

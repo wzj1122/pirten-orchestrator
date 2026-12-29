@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Button, Input, InputNumber, Select, Space, Switch, Tag, message } from 'antd'
-import { Compass, Gauge, RefreshCw } from 'lucide-react'
+import { Compass, FolderOpen, Gauge, RefreshCw, RotateCcw } from 'lucide-react'
 import type {
   AppSettings,
   AppUpdateInfo,
@@ -47,6 +47,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [updateInfo, setUpdateInfo] = useState<Partial<Record<InstallTarget, CliUpdateInfo>>>({})
   const [checkingUpdates, setCheckingUpdates] = useState(false)
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null)
+  const [dirDrafts, setDirDrafts] = useState({
+    defaultWorkspaceDir: settings.defaultWorkspaceDir ?? '',
+    worktreeBaseDir: settings.worktreeBaseDir ?? '',
+    workersBaseDir: settings.workersBaseDir ?? '',
+    dshHomeDir: settings.dshHomeDir ?? ''
+  })
+
+  useEffect(() => {
+    setDirDrafts({
+      defaultWorkspaceDir: settings.defaultWorkspaceDir ?? '',
+      worktreeBaseDir: settings.worktreeBaseDir ?? '',
+      workersBaseDir: settings.workersBaseDir ?? '',
+      dshHomeDir: settings.dshHomeDir ?? ''
+    })
+  }, [
+    settings.defaultWorkspaceDir,
+    settings.worktreeBaseDir,
+    settings.workersBaseDir,
+    settings.dshHomeDir
+  ])
   const logSectionRef = useRef<HTMLDivElement | null>(null)
   const logBoxRef = useRef<HTMLPreElement | null>(null)
 
@@ -455,6 +475,96 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <pre ref={logBoxRef} className="diff-box" style={{ maxHeight: 180 }}>{installLogs}</pre>
           </div>
         )}
+      </div>
+
+      <div className="panel-surface" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <Space size={8}>
+            <FolderOpen size={15} color="#818cf8" />
+            <strong style={{ fontSize: 14 }}>工作区与目录设置</strong>
+          </Space>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            修改主 Agent 工作区或 DSH_HOME 后会自动重启 DSH 生效
+          </span>
+        </div>
+
+        {(
+          [
+            {
+              key: 'defaultWorkspaceDir' as const,
+              label: '主 Agent 默认工作区（DSH 调度主工作目录）',
+              fallback: envCheck?.defaultPaths?.defaultWorkspaceDir ?? '~/pirten-workspace',
+              resetValue: envCheck?.defaultPaths?.defaultWorkspaceDir ?? ''
+            },
+            {
+              key: 'worktreeBaseDir' as const,
+              label: '子 Agent Git Worktree 根目录（并发子任务独立分支）',
+              fallback: envCheck?.defaultPaths?.worktreeBaseDir ?? '~/.pirten-orchestrator/worktrees',
+              resetValue: envCheck?.defaultPaths?.worktreeBaseDir ?? ''
+            },
+            {
+              key: 'workersBaseDir' as const,
+              label: '子 Agent 隔离运行目录（CODEX_HOME / OpenCode / Gemini CLI）',
+              fallback: envCheck?.defaultPaths?.workersBaseDir ?? '默认 <userData>/workers',
+              resetValue: ''
+            },
+            {
+              key: 'dshHomeDir' as const,
+              label: '主 Agent 隔离配置目录（DSH_HOME，绝不触碰日常 ~/.dsh）',
+              fallback: envCheck?.defaultPaths?.dshHomeDir ?? '默认 <userData>/dsh-home',
+              resetValue: ''
+            }
+          ] as const
+        ).map((item) => (
+          <div key={item.key}>
+            <div className="field-label" style={{ marginBottom: 4 }}>
+              {item.label}
+            </div>
+            <Space.Compact style={{ width: '100%' }}>
+              <Input
+                className="mono"
+                value={dirDrafts[item.key]}
+                placeholder={item.fallback}
+                onChange={(e) =>
+                  setDirDrafts((prev) => ({ ...prev, [item.key]: e.target.value }))
+                }
+                onBlur={() => {
+                  const nextVal = dirDrafts[item.key].trim()
+                  const prevVal = (settings[item.key] ?? '').trim()
+                  if (nextVal !== prevVal) {
+                    void update({ [item.key]: nextVal })
+                  }
+                }}
+                onPressEnter={() => {
+                  const nextVal = dirDrafts[item.key].trim()
+                  void update({ [item.key]: nextVal })
+                }}
+              />
+              <Button
+                icon={<FolderOpen size={13} />}
+                onClick={() => {
+                  void window.pirtenApi.pickDirectory().then((dir) => {
+                    if (dir) {
+                      setDirDrafts((prev) => ({ ...prev, [item.key]: dir }))
+                      void update({ [item.key]: dir })
+                    }
+                  })
+                }}
+              >
+                选择目录
+              </Button>
+              <Button
+                icon={<RotateCcw size={12} />}
+                onClick={() => {
+                  setDirDrafts((prev) => ({ ...prev, [item.key]: item.resetValue }))
+                  void update({ [item.key]: item.resetValue })
+                }}
+              >
+                恢复默认
+              </Button>
+            </Space.Compact>
+          </div>
+        ))}
       </div>
 
       <div className="panel-surface" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

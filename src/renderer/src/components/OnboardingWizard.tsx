@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Button, Select, Space, Steps, Tag, message } from 'antd'
+import { Alert, Button, Input, Select, Space, Steps, Tag, message } from 'antd'
 import {
   ArrowLeft,
   ArrowRight,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Circle,
+  FolderOpen,
   Gauge,
   KeyRound,
   Loader2,
@@ -104,6 +107,25 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [mirrorResult, setMirrorResult] = useState<MirrorSpeedTestResult | null>(null)
   const [testingMirrors, setTestingMirrors] = useState(false)
   const [registryChoice, setRegistryChoice] = useState<string>('auto')
+
+  // Workspace & directory configuration (defaults provided, user-editable)
+  const [defaultWorkspaceDir, setDefaultWorkspaceDir] = useState(
+    settings.defaultWorkspaceDir || envCheck?.defaultPaths?.defaultWorkspaceDir || ''
+  )
+  const [worktreeBaseDir, setWorktreeBaseDir] = useState(
+    settings.worktreeBaseDir || envCheck?.defaultPaths?.worktreeBaseDir || ''
+  )
+  const [workersBaseDir, setWorkersBaseDir] = useState(settings.workersBaseDir || '')
+  const [showAdvancedDirs, setShowAdvancedDirs] = useState(false)
+
+  useEffect(() => {
+    if (!defaultWorkspaceDir && envCheck?.defaultPaths?.defaultWorkspaceDir) {
+      setDefaultWorkspaceDir(envCheck.defaultPaths.defaultWorkspaceDir)
+    }
+    if (!worktreeBaseDir && envCheck?.defaultPaths?.worktreeBaseDir) {
+      setWorktreeBaseDir(envCheck.defaultPaths.worktreeBaseDir)
+    }
+  }, [envCheck?.defaultPaths, defaultWorkspaceDir, worktreeBaseDir])
 
   // Step 2 automated setup state
   const [runningSetup, setRunningSetup] = useState(false)
@@ -213,7 +235,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         startDshAfterSetup: true,
         registryMode,
         registryUrl,
-        nodeMirrorUrl: mirrorResult?.recommendedNodeMirror ?? undefined
+        nodeMirrorUrl: mirrorResult?.recommendedNodeMirror ?? undefined,
+        defaultWorkspaceDir: defaultWorkspaceDir.trim() || undefined,
+        worktreeBaseDir: worktreeBaseDir.trim() || undefined,
+        workersBaseDir: workersBaseDir.trim()
       })
       setSetupResult(res)
       onRefreshEnv()
@@ -404,6 +429,97 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     ))}
                   </Space>
                 </div>
+              </div>
+
+              {/* Workspace & Directory Configuration */}
+              <div className="runtime-strip" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <Space size={8}>
+                    <FolderOpen size={15} color="#818cf8" />
+                    <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text)' }}>
+                      工作区与目录配置
+                    </span>
+                    <Tag color="default" style={{ margin: 0, fontSize: 11 }}>已提供默认路径 · 可随时修改</Tag>
+                  </Space>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={showAdvancedDirs ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    onClick={() => setShowAdvancedDirs((v) => !v)}
+                  >
+                    子 Agent 目录（可选自定义）
+                  </Button>
+                </div>
+
+                <div>
+                  <div className="field-label" style={{ marginBottom: 4 }}>
+                    主 Agent 默认工作区（DSH 调度默认工作目录）
+                  </div>
+                  <Space.Compact style={{ width: '100%' }}>
+                    <Input
+                      value={defaultWorkspaceDir}
+                      onChange={(e) => setDefaultWorkspaceDir(e.target.value)}
+                      placeholder={envCheck?.defaultPaths?.defaultWorkspaceDir ?? '默认 ~/pirten-workspace'}
+                    />
+                    <Button
+                      icon={<FolderOpen size={13} />}
+                      onClick={() => {
+                        void window.pirtenApi.pickDirectory().then((dir) => {
+                          if (dir) setDefaultWorkspaceDir(dir)
+                        })
+                      }}
+                    >
+                      选择目录
+                    </Button>
+                  </Space.Compact>
+                </div>
+
+                {showAdvancedDirs && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                    <div>
+                      <div className="field-label" style={{ marginBottom: 4 }}>
+                        子 Agent Git Worktree 根目录
+                      </div>
+                      <Space.Compact style={{ width: '100%' }}>
+                        <Input
+                          value={worktreeBaseDir}
+                          onChange={(e) => setWorktreeBaseDir(e.target.value)}
+                          placeholder={envCheck?.defaultPaths?.worktreeBaseDir ?? '~/.pirten-orchestrator/worktrees'}
+                        />
+                        <Button
+                          onClick={() => {
+                            void window.pirtenApi.pickDirectory().then((dir) => {
+                              if (dir) setWorktreeBaseDir(dir)
+                            })
+                          }}
+                        >
+                          选择
+                        </Button>
+                      </Space.Compact>
+                    </div>
+                    <div>
+                      <div className="field-label" style={{ marginBottom: 4 }}>
+                        子 Agent 隔离运行目录（留空则用默认）
+                      </div>
+                      <Space.Compact style={{ width: '100%' }}>
+                        <Input
+                          value={workersBaseDir}
+                          onChange={(e) => setWorkersBaseDir(e.target.value)}
+                          placeholder={envCheck?.defaultPaths?.workersBaseDir ?? '默认 <userData>/workers'}
+                        />
+                        <Button
+                          onClick={() => {
+                            void window.pirtenApi.pickDirectory().then((dir) => {
+                              if (dir) setWorkersBaseDir(dir)
+                            })
+                          }}
+                        >
+                          选择
+                        </Button>
+                      </Space.Compact>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Mandatory DSH */}

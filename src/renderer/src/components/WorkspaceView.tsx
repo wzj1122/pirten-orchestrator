@@ -27,6 +27,7 @@ import {
   ChevronUp,
   Copy,
   FilePlus,
+  FolderOpen,
   GitBranch,
   GitMerge,
   History,
@@ -144,6 +145,7 @@ const CONTEXT_KIND_LABELS: Record<string, { label: string; kind: 'compact' | 'co
   'request-context': { label: '请求上下文与模型信息', kind: 'context' },
   'llm-retry': { label: '模型调用重试', kind: 'context' },
   command: { label: '执行斜杠命令', kind: 'context' },
+  aborted: { label: '已手动停止当前调度轮次', kind: 'context' },
   'turn-max-tokens': { label: '本轮输出达到 Token 上限', kind: 'context' }
 }
 
@@ -1345,11 +1347,45 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               >
                 {activeConv.title}
               </span>
-              {activeConv.modelLabel && (
-                <Tag style={{ margin: 0, fontSize: 10.5 }} className="mono">
-                  {activeConv.modelLabel}
-                </Tag>
-              )}
+              <Space size={6} style={{ flexShrink: 0 }}>
+                <Tooltip title={`点击切换当前会话工作目录：${activeConv.workspaceDir || settings.defaultWorkspaceDir || '默认工作区'}`}>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<FolderOpen size={12} />}
+                    style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 11.5 }}
+                    onClick={() => {
+                      void window.pirtenApi.pickDirectory().then((dir) => {
+                        if (!dir || !activeConvId) return
+                        void window.pirtenApi
+                          .dshSetWorkspace({ conversationId: activeConvId, workspaceDir: dir })
+                          .then((updated) => {
+                            setConversations((prev) =>
+                              prev.map((c) => (c.id === updated.id ? updated : c))
+                            )
+                            message.success(`当前会话工作区已切换为：${updated.workspaceDir}`)
+                          })
+                          .catch((err) => {
+                            message.error(err instanceof Error ? err.message : String(err))
+                          })
+                      })
+                    }}
+                  >
+                    <span className="mono">
+                      {(activeConv.workspaceDir || settings.defaultWorkspaceDir || '默认工作区')
+                        .split(/[\\/]/)
+                        .filter(Boolean)
+                        .slice(-2)
+                        .join('/')}
+                    </span>
+                  </Button>
+                </Tooltip>
+                {activeConv.modelLabel && (
+                  <Tag style={{ margin: 0, fontSize: 10.5 }} className="mono">
+                    {activeConv.modelLabel}
+                  </Tag>
+                )}
+              </Space>
             </div>
           )}
 
@@ -1751,8 +1787,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             {activeQueue.length > 0 && activeConvId && (
               <div className="dsh-queue-dock" data-queue-dock="">
                 {(activeQueue.length > 1 || activeQueuePaused) && (
-                  <button
-                    type="button"
+                  <div
+                    role="button"
+                    tabIndex={0}
                     className="dsh-queue-header"
                     onClick={() =>
                       setQueueExpandedByConv((prev) => ({
@@ -1760,6 +1797,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                         [activeConvId]: !prev[activeConvId]
                       }))
                     }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setQueueExpandedByConv((prev) => ({
+                          ...prev,
+                          [activeConvId]: !prev[activeConvId]
+                        }))
+                      }
+                    }}
                   >
                     <span>
                       {activeQueuePaused
@@ -1793,7 +1839,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                         </span>
                       )}
                     </Space>
-                  </button>
+                  </div>
                 )}
                 {(activeQueue.length === 1 || activeQueueExpanded) && (
                   <div className="dsh-queue-list">

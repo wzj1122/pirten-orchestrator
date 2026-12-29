@@ -445,7 +445,10 @@ export interface AppSettings {
   geminiBinaryPath?: string
   geminiCliPreference?: 'gemini-cli' | 'opencode'
   defaultCliType: CliType
+  defaultWorkspaceDir?: string
   worktreeBaseDir: string
+  workersBaseDir?: string
+  dshHomeDir?: string
   handoffTurnThreshold: number
   handoffTokenThreshold: number
   minUserTurns: number
@@ -485,6 +488,7 @@ export interface DshConversation {
   title: string
   permissionMode: DshPermissionPreset
   modelLabel: string | null
+  workspaceDir?: string | null
   createdAt: number
   updatedAt: number
 }
@@ -608,6 +612,12 @@ export interface EnvironmentCheckResult {
     path: string | null
     installPackage: string
   }>
+  defaultPaths?: {
+    defaultWorkspaceDir: string
+    worktreeBaseDir: string
+    workersBaseDir: string
+    dshHomeDir: string
+  }
 }
 
 export interface AutoSetupInput {
@@ -619,6 +629,9 @@ export interface AutoSetupInput {
   registryMode?: RegistryMode
   registryUrl?: string
   nodeMirrorUrl?: string
+  defaultWorkspaceDir?: string
+  worktreeBaseDir?: string
+  workersBaseDir?: string
 }
 
 export interface AutoSetupResult {

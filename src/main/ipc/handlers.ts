@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { IPC } from '@shared/ipc-channels'
 import type {
@@ -382,17 +385,34 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   // Settings & System
   ipcMain.handle(IPC.SETTINGS_UPDATE, (_evt, patch: Partial<AppSettings>) => {
+    const prev = repos.getSettings()
     const next = repos.updateSettings(patch)
     broadcastState(buildSnapshot())
+    if (
+      (patch.defaultWorkspaceDir !== undefined &&
+        patch.defaultWorkspaceDir !== prev.defaultWorkspaceDir) ||
+      (patch.dshHomeDir !== undefined && patch.dshHomeDir !== prev.dshHomeDir)
+    ) {
+      void dshRuntime.restart()
+    }
     return next
   })
-  ipcMain.handle(IPC.SYSTEM_CHECK_ENV, () => {
+  ipcMain.handle(IPC.SYSTEM_CHECK_ENV, async () => {
     const s = repos.getSettings()
-    return adapters.checkEnvironment({
+    const env = await adapters.checkEnvironment({
       codexBinaryPath: s.codexBinaryPath,
       opencodeBinaryPath: s.opencodeBinaryPath,
       geminiBinaryPath: s.geminiBinaryPath
     })
+    return {
+      ...env,
+      defaultPaths: {
+        defaultWorkspaceDir: path.join(os.homedir(), 'pirten-workspace'),
+        worktreeBaseDir: path.join(os.homedir(), '.pirten-orchestrator', 'worktrees'),
+        workersBaseDir: engine.getDefaultWorkerRootDir(),
+        dshHomeDir: dshRuntime.getDefaultDshHome()
+      }
+    }
   })
   ipcMain.handle(IPC.SYSTEM_CHECK_APP_UPDATE, () => checkAppUpdate())
   ipcMain.handle(IPC.SYSTEM_DOWNLOAD_APP_UPDATE, () => downloadAppUpdate())
@@ -583,9 +603,23 @@ export function registerIpcHandlers(deps: IpcDeps): void {
         else if (selectedCli === 'gemini-cli') patch.geminiBinaryPath = cliPath
         else patch.opencodeBinaryPath = cliPath
       }
+      if (input.defaultWorkspaceDir?.trim()) {
+        patch.defaultWorkspaceDir = path.resolve(input.defaultWorkspaceDir.trim())
+        fs.mkdirSync(patch.defaultWorkspaceDir, { recursive: true })
+      }
+      if (input.worktreeBaseDir?.trim()) {
+        patch.worktreeBaseDir = path.resolve(input.worktreeBaseDir.trim())
+        fs.mkdirSync(patch.worktreeBaseDir, { recursive: true })
+      }
+      if (input.workersBaseDir !== undefined) {
+        patch.workersBaseDir = input.workersBaseDir.trim()
+          ? path.resolve(input.workersBaseDir.trim())
+          : ''
+        if (patch.workersBaseDir) fs.mkdirSync(patch.workersBaseDir, { recursive: true })
+      }
       repos.updateSettings(patch)
       broadcastState(buildSnapshot())
-      log(selectedCli, `[OK] 已将默认编程 CLI 设为 ${selectedCli}。\n`)
+      log(selectedCli, `[OK] 已将默认编程 CLI 设为 ${selectedCli}，工作区配置已保存。\n`)
     }
 
     let dshStarted = false
@@ -664,6 +698,11 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       await dshRuntime.setPermissionMode(input.conversationId, input.preset)
       return repos.getDshConversation(input.conversationId)!
     }
+  )
+  ipcMain.handle(
+    IPC.DSH_SET_WORKSPACE,
+    (_evt, input: { conversationId: string; workspaceDir: string }) =>
+      dshRuntime.setWorkspaceDir(input.conversationId, input.workspaceDir)
   )
   ipcMain.handle(IPC.DSH_SWITCH_MODEL, (_evt, input: { profileId: string }) =>
     dshRuntime.switchModel(input.profileId)

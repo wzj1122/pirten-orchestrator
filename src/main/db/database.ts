@@ -234,6 +234,9 @@ export class AppDatabase {
       ['thinking', 'TEXT'],
       ['steps_json', 'TEXT']
     ])
+    ensureColumns('dsh_conversations', [
+      ['workspace_dir', 'TEXT']
+    ])
     ensureColumns('dsh_messages', [
       ['blocks_json', 'TEXT'],
       ['started_at', 'INTEGER'],

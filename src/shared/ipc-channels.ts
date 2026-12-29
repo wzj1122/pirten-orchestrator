@@ -82,6 +82,7 @@ export const IPC = {
   DSH_SEND_QUERY: 'dsh:send-query',
   DSH_ABORT: 'dsh:abort',
   DSH_SET_PERMISSION: 'dsh:set-permission',
+  DSH_SET_WORKSPACE: 'dsh:set-workspace',
   DSH_SWITCH_MODEL: 'dsh:switch-model',
 
   // Main -> Renderer push events

@@ -58,7 +58,10 @@ function defaultSettings(): AppSettings {
     geminiBinaryPath: 'gemini',
     geminiCliPreference: 'gemini-cli',
     defaultCliType: 'codex',
+    defaultWorkspaceDir: path.join(os.homedir(), 'pirten-workspace'),
     worktreeBaseDir: path.join(os.homedir(), '.pirten-orchestrator', 'worktrees'),
+    workersBaseDir: '',
+    dshHomeDir: '',
     handoffTurnThreshold: DEFAULT_HANDOFF_TURNS,
     handoffTokenThreshold: DEFAULT_HANDOFF_TOKENS,
     minUserTurns: MIN_USER_TURNS,
@@ -1029,6 +1032,7 @@ export class Repositories {
     title?: string
     permissionMode?: DshPermissionPreset
     modelLabel?: string | null
+    workspaceDir?: string | null
     createdAt?: number
     updatedAt?: number
   }): DshConversation {
@@ -1038,28 +1042,38 @@ export class Repositories {
     const updatedAt = input?.updatedAt ?? createdAt
     const title = (input?.title ?? '').trim() || '新对话'
     const mode: DshPermissionPreset = input?.permissionMode ?? 'danger-full-access'
+    const workspaceDir =
+      input?.workspaceDir !== undefined
+        ? input.workspaceDir
+        : this.getSettings().defaultWorkspaceDir?.trim() || null
     this.exec(
-      `INSERT INTO dsh_conversations (id, title, permission_mode, model_label, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, title, mode, input?.modelLabel ?? null, createdAt, updatedAt]
+      `INSERT INTO dsh_conversations (id, title, permission_mode, model_label, workspace_dir, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, title, mode, input?.modelLabel ?? null, workspaceDir, createdAt, updatedAt]
     )
     return this.getDshConversation(id)!
   }
 
   updateDshConversation(
     id: string,
-    patch: Partial<{ title: string; permissionMode: DshPermissionPreset; modelLabel: string | null }>
+    patch: Partial<{
+      title: string
+      permissionMode: DshPermissionPreset
+      modelLabel: string | null
+      workspaceDir: string | null
+    }>
   ): DshConversation {
     const existing = this.getDshConversation(id)
     if (!existing) throw new Error(`Conversation not found: ${id}`)
     const now = Date.now()
     this.exec(
-      `UPDATE dsh_conversations SET title = ?, permission_mode = ?, model_label = ?, updated_at = ?
+      `UPDATE dsh_conversations SET title = ?, permission_mode = ?, model_label = ?, workspace_dir = ?, updated_at = ?
        WHERE id = ?`,
       [
         patch.title ?? existing.title,
         patch.permissionMode ?? existing.permissionMode,
         patch.modelLabel !== undefined ? patch.modelLabel : existing.modelLabel,
+        patch.workspaceDir !== undefined ? patch.workspaceDir : existing.workspaceDir ?? null,
         now,
         id
       ]
@@ -1359,6 +1373,10 @@ export class Repositories {
       title: String(row.title),
       permissionMode: String(row.permission_mode) as DshPermissionPreset,
       modelLabel: row.model_label === null || row.model_label === undefined ? null : String(row.model_label),
+      workspaceDir:
+        row.workspace_dir === null || row.workspace_dir === undefined
+          ? null
+          : String(row.workspace_dir),
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at)
     }
