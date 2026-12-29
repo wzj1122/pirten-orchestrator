@@ -489,6 +489,16 @@ export interface DshConversation {
   updatedAt: number
 }
 
+export interface DshMessageUsage {
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  reasoningTokens?: number
+  totalTokens?: number
+  tps?: number
+}
+
 export interface DshMessageItem {
   id: string
   conversationId: string
@@ -498,6 +508,10 @@ export interface DshMessageItem {
   toolCalls: DshToolCallItem[]
   blocks?: DshMessageBlock[]
   status: 'streaming' | 'done' | 'error'
+  startedAt?: number | null
+  completedAt?: number | null
+  stopReason?: 'completed' | 'aborted' | 'error' | 'max-tokens' | null
+  usage?: DshMessageUsage | null
   createdAt: number
 }
 
@@ -510,6 +524,10 @@ export interface DshStreamEvent {
   blocks?: DshMessageBlock[]
   sourceKind?: string
   modelLabel?: string
+  startedAt?: number
+  completedAt?: number
+  stopReason?: DshMessageItem['stopReason']
+  usage?: DshMessageUsage | null
 }
 
 export interface PirtenQualitySessionItem {
@@ -707,4 +725,5 @@ export interface DshRuntimeState {
   mcpPort: number | null
   error?: string | null
   runningConversationIds?: string[]
+  runningStartedAt?: Record<string, number>
 }

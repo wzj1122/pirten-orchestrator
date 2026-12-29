@@ -20,9 +20,12 @@ import {
   AlertCircle,
   Bell,
   BellOff,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
+  Copy,
   FilePlus,
   GitBranch,
   GitMerge,
@@ -34,6 +37,7 @@ import {
   PanelRightOpen,
   Paperclip,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -49,6 +53,13 @@ import {
   Zap
 } from 'lucide-react'
 import { MIN_SAFE_ASSISTANT_TURNS, MIN_USER_TURNS } from '@shared/pirten-rules'
+import {
+  formatMessageClock,
+  formatRunDuration,
+  getReasoningPreview,
+  LIVE_RUN_CLOCK_INTERVAL_MS,
+  useCalendarDay
+} from '../utils/dsh-time'
 import type {
   AccountRecord,
   AppSettings,
@@ -498,6 +509,87 @@ function buildTimelineBlocks(events: SessionEvent[]): TimelineBlock[] {
   return blocks
 }
 
+/**
+ * Live elapsed-time indicator isolated from transcript re-renders (matches DSH RunningStatus.tsx).
+ */
+const RunningStatusBar: React.FC<{ startTime?: number }> = React.memo(({ startTime }) => {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (startTime === undefined) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), LIVE_RUN_CLOCK_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [startTime])
+
+  const parts = startTime !== undefined ? formatRunDuration(Math.max(1000, now - startTime)) : null
+
+  return (
+    <div className="dsh-running-bar" data-chat-running="">
+      <span className="dsh-running-divider" aria-hidden="true" />
+      <span className="dsh-running-content">
+        <Loader2 size={13} className="spin-icon" color="#60a5fa" />
+        <span className="dsh-shimmer-text">
+          {parts ? (
+            <>
+              深度求索中，用时{' '}
+              {parts.map((p, i) => (
+                <span key={i} className={p.numeric ? 'dsh-duration-num' : undefined}>
+                  {p.text}
+                </span>
+              ))}
+              {' ···'}
+            </>
+          ) : (
+            '深度求索中 ···'
+          )}
+        </span>
+      </span>
+    </div>
+  )
+})
+
+/**
+ * Copy + date-aware clock row matching DSH MessageIconActions.tsx.
+ */
+const MessageActionsRow: React.FC<{
+  text: string
+  time?: number | null
+  clock: 'start' | 'end'
+  alwaysVisible?: boolean
+  usageTotal?: number
+  calendarDay: number
+}> = React.memo(({ text, time, clock, alwaysVisible = false, usageTotal, calendarDay }) => {
+  const [copied, setCopied] = useState(false)
+  const handleCopy = () => {
+    if (!text) return
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    })
+  }
+  const clockEl =
+    typeof time === 'number' && Number.isFinite(time) ? (
+      <span className="dsh-msg-time">{formatMessageClock(time, calendarDay)}</span>
+    ) : null
+
+  return (
+    <div className={`dsh-msg-actions${alwaysVisible ? ' always' : ''}`}>
+      {clock === 'start' && clockEl}
+      {text && (
+        <Tooltip title={copied ? '已复制' : '复制'}>
+          <button type="button" className="dsh-msg-action-btn" aria-label="复制" onClick={handleCopy}>
+            {copied ? <Check size={12} color="#4ade80" /> : <Copy size={12} />}
+          </button>
+        </Tooltip>
+      )}
+      {typeof usageTotal === 'number' && usageTotal > 0 && (
+        <span className="dsh-msg-time">用量 {usageTotal.toLocaleString()}</span>
+      )}
+      {clock === 'end' && clockEl}
+    </div>
+  )
+})
+
 export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   tasks,
   sessions,
@@ -536,6 +628,13 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     Record<string, Array<{ id: string; text: string; filePaths: string[] }>>
   >({})
   const [queuePausedByConv, setQueuePausedByConv] = useState<Record<string, boolean>>({})
+  const [queueExpandedByConv, setQueueExpandedByConv] = useState<Record<string, boolean>>({})
+  const [editingQueueItem, setEditingQueueItem] = useState<{ id: string; text: string } | null>(null)
+  const [expandedTurnProcess, setExpandedTurnProcess] = useState<Set<string>>(() => new Set())
+  const [followingTail, setFollowingTail] = useState(true)
+  const followingTailRef = useRef(true)
+  const chatScrollRef = useRef<HTMLDivElement | null>(null)
+  const calendarDay = useCalendarDay()
   const [plusOpen, setPlusOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -658,6 +757,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 : [...next.toolCalls, evt.tool!]
           } else if (evt.kind === 'done' || evt.kind === 'error') {
             if (evt.text !== undefined) next.content = evt.text
+            if (evt.startedAt !== undefined) next.startedAt = evt.startedAt
+            if (evt.completedAt !== undefined) next.completedAt = evt.completedAt
+            if (evt.stopReason !== undefined) next.stopReason = evt.stopReason
+            if (evt.usage !== undefined) next.usage = evt.usage
             next.status = evt.kind === 'error' ? 'error' : 'done'
           }
           return prev.map((m, i) => (i === idx ? next : m))
@@ -672,6 +775,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             thinking: evt.kind === 'thinking' ? evt.text ?? '' : null,
             toolCalls: evt.tool ? [evt.tool] : [],
             ...(evt.blocks ? { blocks: evt.blocks } : {}),
+            ...(evt.startedAt !== undefined ? { startedAt: evt.startedAt } : {}),
+            ...(evt.completedAt !== undefined ? { completedAt: evt.completedAt } : {}),
+            ...(evt.stopReason !== undefined ? { stopReason: evt.stopReason } : {}),
+            ...(evt.usage !== undefined ? { usage: evt.usage } : {}),
             status: evt.kind === 'done' ? 'done' : evt.kind === 'error' ? 'error' : 'streaming',
             createdAt: Date.now()
           }
@@ -694,8 +801,24 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
   const lastMsgContentLen = messages.length > 0 ? messages[messages.length - 1].content.length : 0
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (followingTailRef.current) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
   }, [messages.length, lastMsgContentLen])
+
+  const handleChatScroll = () => {
+    const el = chatScrollRef.current
+    if (!el) return
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    followingTailRef.current = nearBottom
+    setFollowingTail(nearBottom)
+  }
+
+  const scrollChatToBottom = () => {
+    followingTailRef.current = true
+    setFollowingTail(true)
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }
 
   const visibleMessages = useMemo(() => {
     return messages.map((m) => {
@@ -840,9 +963,23 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     return messages.some((m) => m.role === 'assistant' && m.status === 'streaming')
   }, [activeConvId, dshState.runningConversationIds, messages])
 
+  const activeRunStartTime = useMemo(() => {
+    if (!activeConvId || !isConvRunning) return undefined
+    const fromState = dshState.runningStartedAt?.[activeConvId]
+    if (typeof fromState === 'number' && Number.isFinite(fromState)) return fromState
+    const streamingMsg = [...messages].reverse().find((m) => m.role === 'assistant' && m.status === 'streaming')
+    return streamingMsg?.startedAt ?? streamingMsg?.createdAt
+  }, [activeConvId, isConvRunning, dshState.runningStartedAt, messages])
+
   const activeQueue = activeConvId ? queuedByConv[activeConvId] ?? [] : []
   const activeQueuePaused = activeConvId ? Boolean(queuePausedByConv[activeConvId]) : false
+  const activeQueueExpanded = activeConvId ? Boolean(queueExpandedByConv[activeConvId]) : false
   const composerEmpty = composerText.trim().length === 0 && attachments.length === 0
+
+  // DSH InputBar primary action state machine
+  const primaryStops = isConvRunning && !sending && composerEmpty
+  const primaryResumesQueue =
+    !isConvRunning && !sending && !aborting && composerEmpty && activeQueue.length > 0 && activeQueuePaused
 
   const handleSend = async (overrideText?: string, overrideFilePaths?: string[]) => {
     const text = (overrideText ?? composerText).trim()
@@ -883,6 +1020,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         setQueuePausedByConv((prev) => (prev[convId!] ? { ...prev, [convId!]: false } : prev))
       }
       setMessages((prev) => [...prev, res.userMessage])
+      followingTailRef.current = true
+      setFollowingTail(true)
       await refreshConversations()
       if (!res.ok && res.error) {
         message.error(res.error)
@@ -896,17 +1035,36 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
   const handleAbort = async () => {
     if (!activeConvId || aborting) return
+    const targetConvId = activeConvId
+    const now = Date.now()
     setAborting(true)
-    if ((queuedByConv[activeConvId]?.length ?? 0) > 0) {
-      setQueuePausedByConv((prev) => ({ ...prev, [activeConvId]: true }))
+
+    // Optimistically clear local running state & streaming messages so the Stop button
+    // immediately turns back into Send (or Resume Queue) after a single click.
+    if ((queuedByConv[targetConvId]?.length ?? 0) > 0) {
+      setQueuePausedByConv((prev) => ({ ...prev, [targetConvId]: true }))
     }
+    setDshState((prev) => ({
+      ...prev,
+      runningConversationIds: (prev.runningConversationIds ?? []).filter((id) => id !== targetConvId)
+    }))
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.role === 'assistant' && m.status === 'streaming'
+          ? { ...m, status: 'done', completedAt: m.completedAt ?? now, stopReason: m.stopReason ?? 'aborted' }
+          : m
+      )
+    )
+
     try {
-      const res = await window.pirtenApi.dshAbort(activeConvId)
+      const res = await window.pirtenApi.dshAbort(targetConvId)
       if (!res.ok && res.error) {
         message.error(res.error)
       } else {
-        message.info('已暂停当前调度轮次。')
+        message.info('已停止当前调度轮次。')
       }
+      const nextStatus = await window.pirtenApi.dshGetStatus().catch(() => null)
+      if (nextStatus) setDshState(nextStatus)
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err))
     } finally {
@@ -1196,56 +1354,233 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           )}
 
           {/* Native message stream */}
-          <div
-            style={{
-              flex: 1,
-              overflowY: 'auto',
-              padding: '20px 28px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 14
-            }}
-          >
-            {visibleMessages.length === 0 ? (
-              <div style={{ margin: 'auto', textAlign: 'center', maxWidth: 460 }}>
-                <Sparkles size={28} color="#818cf8" style={{ opacity: 0.9, marginBottom: 10 }} />
-                <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 6 }}>
-                  Pirten 原生多 Agent 工作台
+          <div className="dsh-chat-scroll-wrap">
+            <div
+              ref={chatScrollRef}
+              onScroll={handleChatScroll}
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                padding: '20px 28px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14
+              }}
+            >
+              {visibleMessages.length === 0 ? (
+                <div style={{ margin: 'auto', textAlign: 'center', maxWidth: 460 }}>
+                  <Sparkles size={28} color="#818cf8" style={{ opacity: 0.9, marginBottom: 10 }} />
+                  <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 6 }}>
+                    Pirten 原生多 Agent 工作台
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.65 }}>
+                    直接描述你想开发的项目路径与目标，主调度引擎（DSH SDK）会自动拆解、派发给官方 Codex / Gemini CLI 并发执行，完工毫秒级唤醒验收与合并。
+                  </div>
                 </div>
-                <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.65 }}>
-                  直接描述你想开发的项目路径与目标，主调度引擎（DSH SDK）会自动拆解、派发给官方 Codex / Gemini CLI 并发执行，完工毫秒级唤醒验收与合并。
-                </div>
-              </div>
-            ) : (
-              visibleMessages.map((msg) => {
-                const notice = classifySystemNotice(msg)
-                if (notice) {
-                  const isOpen = expandedSystemNotices.has(msg.id)
-                  const toggle = () => {
-                    setExpandedSystemNotices((prev) => {
-                      const next = new Set(prev)
-                      if (next.has(msg.id)) next.delete(msg.id)
-                      else next.add(msg.id)
-                      return next
-                    })
-                  }
-                  if (notice.kind === 'compact') {
-                    return (
-                      <div key={msg.id} className="dsh-compact-wrap">
-                        <div className="dsh-compact-divider">
-                          <span className="dsh-compact-rule" />
-                          <button type="button" className="dsh-compact-pill" onClick={toggle}>
-                            <Minimize2 size={11} />
-                            <span>{notice.label}</span>
-                            {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                          </button>
-                          <span className="dsh-compact-rule" />
+              ) : (
+                visibleMessages.map((msg, msgIdx) => {
+                  const notice = classifySystemNotice(msg)
+                  if (notice) {
+                    const isOpen = expandedSystemNotices.has(msg.id)
+                    const toggle = () => {
+                      setExpandedSystemNotices((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(msg.id)) next.delete(msg.id)
+                        else next.add(msg.id)
+                        return next
+                      })
+                    }
+                    if (notice.kind === 'compact') {
+                      return (
+                        <div key={msg.id} className="dsh-compact-wrap">
+                          <div className="dsh-compact-divider">
+                            <span className="dsh-compact-rule" />
+                            <button type="button" className="dsh-compact-pill" onClick={toggle}>
+                              <Minimize2 size={11} />
+                              <span>{notice.label}</span>
+                              {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                            </button>
+                            <span className="dsh-compact-rule" />
+                          </div>
+                          {isOpen && (
+                            <div className="dsh-system-body">
+                              <div className="md-body">
+                                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                                  {notice.body}
+                                </ReactMarkdown>
+                              </div>
+                            </div>
+                          )}
                         </div>
+                      )
+                    }
+                    return (
+                      <div key={msg.id} className="dsh-system-wrap">
+                        <button type="button" className="dsh-system-line" onClick={toggle}>
+                          <span className="dsh-system-dot" />
+                          <span className="dsh-system-label">{notice.label}</span>
+                          {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                        </button>
                         {isOpen && (
-                          <div className="dsh-system-body">
+                          <pre className="dsh-system-body dsh-system-pre">{notice.body}</pre>
+                        )}
+                      </div>
+                    )
+                  }
+
+                  if (msg.role === 'user') {
+                    return (
+                      <div key={msg.id} className="dsh-msg-user-wrap">
+                        <div className="wt-user-bubble" style={{ maxWidth: '78%' }}>
+                          {msg.content}
+                        </div>
+                        <MessageActionsRow
+                          text={msg.content}
+                          time={msg.createdAt}
+                          clock="start"
+                          calendarDay={calendarDay}
+                        />
+                      </div>
+                    )
+                  }
+
+                  const renderToolGroupCard = (groupKey: string, tools: DshToolCallItem[]) => {
+                    const hasRunning = tools.some((t) => t.status === 'running')
+                    const isOpen = hasRunning || expandedChatTools.has(groupKey)
+                    const latestName = tools[tools.length - 1]?.name ?? ''
+                    return (
+                      <div key={groupKey} className="wt-tool-group">
+                        <button
+                          type="button"
+                          className="wt-tool-group-header"
+                          onClick={() => {
+                            setExpandedChatTools((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(groupKey)) next.delete(groupKey)
+                              else next.add(groupKey)
+                              return next
+                            })
+                          }}
+                        >
+                          <span className="wt-tool-group-title">
+                            {hasRunning ? (
+                              <Loader2 size={12} className="spin-icon" color="#818cf8" />
+                            ) : (
+                              <Wrench size={12} color="#34d399" />
+                            )}
+                            <span style={{ fontWeight: 500, color: 'var(--text)' }}>
+                              {hasRunning ? `正在执行工具（${tools.length}）` : `执行了 ${tools.length} 项工具`}
+                            </span>
+                            {!isOpen && latestName && (
+                              <span className="wt-tool-group-preview">{latestName}</span>
+                            )}
+                          </span>
+                          {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        </button>
+                        {isOpen && (
+                          <div className="wt-tool-list">
+                            {tools.map((tc) => {
+                              const detailKey = `${groupKey}:${tc.id}`
+                              const detailOpen = expandedChatToolDetails.has(detailKey)
+                              const parsed = parseToolDetail(tc.detail)
+                              const hasDetail = Boolean(parsed.args || parsed.result)
+                              return (
+                                <div key={tc.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                  <button
+                                    type="button"
+                                    className="wt-tool-row is-clickable"
+                                    onClick={() => {
+                                      setExpandedChatToolDetails((prev) => {
+                                        const next = new Set(prev)
+                                        if (next.has(detailKey)) next.delete(detailKey)
+                                        else next.add(detailKey)
+                                        return next
+                                      })
+                                    }}
+                                  >
+                                    {tc.status === 'running' ? (
+                                      <Loader2 size={11} className="spin-icon" color="#818cf8" />
+                                    ) : tc.status === 'error' ? (
+                                      <AlertCircle size={11} color="#f87171" />
+                                    ) : (
+                                      <CheckCircle2 size={11} color="#4ade80" />
+                                    )}
+                                    <span style={{ flex: 1, textAlign: 'left' }}>{tc.name}</span>
+                                    {detailOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                                  </button>
+                                  {detailOpen && (
+                                    <div className="wt-tool-detail-box">
+                                      {hasDetail ? (
+                                        <>
+                                          {parsed.args && (
+                                            <div className="wt-tool-detail-section">
+                                              <div className="wt-tool-detail-label">参数</div>
+                                              <pre className="wt-tool-detail-pre">{parsed.args}</pre>
+                                            </div>
+                                          )}
+                                          {parsed.result && (
+                                            <div className="wt-tool-detail-section">
+                                              <div className="wt-tool-detail-label">返回结果</div>
+                                              <pre className="wt-tool-detail-pre">{parsed.result}</pre>
+                                            </div>
+                                          )}
+                                        </>
+                                      ) : (
+                                        <div className="wt-tool-detail-empty">暂无参数或返回详情</div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  }
+
+                  const renderThinkingCard = (thinkKey: string, thinkText: string, streaming: boolean) => {
+                    const isOpen = expandedThinking.has(thinkKey)
+                    const preview = !isOpen ? getReasoningPreview(thinkText, streaming) : ''
+                    return (
+                      <div key={thinkKey} className="wt-tool-group">
+                        <button
+                          type="button"
+                          className="wt-tool-group-header"
+                          onClick={() => {
+                            setExpandedThinking((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(thinkKey)) next.delete(thinkKey)
+                              else next.add(thinkKey)
+                              return next
+                            })
+                          }}
+                        >
+                          <span className="wt-tool-group-title" style={{ minWidth: 0, overflow: 'hidden' }}>
+                            <Sparkles size={12} color="#a5b4fc" style={{ flexShrink: 0 }} />
+                            <span style={{ flexShrink: 0 }}>思考</span>
+                            {preview && (
+                              <>
+                                <span style={{ opacity: 0.4 }}>·</span>
+                                <span className="dsh-reason-preview">{preview}</span>
+                              </>
+                            )}
+                          </span>
+                          {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        </button>
+                        {isOpen && (
+                          <div
+                            style={{
+                              padding: '8px 10px',
+                              fontSize: 11.5,
+                              color: 'var(--text-muted)',
+                              borderTop: '1px solid var(--border-subtle)',
+                              lineHeight: 1.55
+                            }}
+                          >
                             <div className="md-body">
                               <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-                                {notice.body}
+                                {thinkText}
                               </ReactMarkdown>
                             </div>
                           </div>
@@ -1253,170 +1588,86 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                       </div>
                     )
                   }
-                  return (
-                    <div key={msg.id} className="dsh-system-wrap">
-                      <button type="button" className="dsh-system-line" onClick={toggle}>
-                        <span className="dsh-system-dot" />
-                        <span className="dsh-system-label">{notice.label}</span>
-                        {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                      </button>
-                      {isOpen && (
-                        <pre className="dsh-system-body dsh-system-pre">{notice.body}</pre>
-                      )}
-                    </div>
-                  )
-                }
 
-                if (msg.role === 'user') {
-                  return (
-                    <div key={msg.id} className="wt-user-bubble" style={{ maxWidth: '78%' }}>
-                      {msg.content}
-                    </div>
-                  )
-                }
+                  const isStreaming = msg.status === 'streaming'
+                  const isLastAssistant = msgIdx === visibleMessages.length - 1
+                  const hasOrderedBlocks = Boolean(msg.blocks && msg.blocks.length > 0)
+                  const processToolCount = hasOrderedBlocks
+                    ? msg.blocks!.reduce((sum, b) => sum + (b.type === 'tool_group' ? b.tools.length : 0), 0)
+                    : msg.toolCalls.length
+                  const hasThinking = hasOrderedBlocks
+                    ? msg.blocks!.some((b) => b.type === 'thinking')
+                    : Boolean(msg.thinking)
+                  const hasProcess = hasThinking || processToolCount > 0
+                  const stopped = msg.stopReason === 'aborted'
+                  const failed = msg.stopReason === 'error' || msg.status === 'error'
+                  const elapsedMs =
+                    typeof msg.startedAt === 'number' && typeof msg.completedAt === 'number'
+                      ? Math.max(1000, msg.completedAt - msg.startedAt)
+                      : undefined
+                  const durationParts =
+                    elapsedMs !== undefined && !stopped && !failed ? formatRunDuration(elapsedMs) : undefined
+                  const showTurnHeader = !isStreaming && (hasProcess || stopped || failed || durationParts !== undefined)
+                  const processOpen = isStreaming || expandedTurnProcess.has(msg.id)
+                  const toggleProcess = () => {
+                    if (!hasProcess) return
+                    setExpandedTurnProcess((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(msg.id)) next.delete(msg.id)
+                      else next.add(msg.id)
+                      return next
+                    })
+                  }
 
-                const renderToolGroupCard = (groupKey: string, tools: DshToolCallItem[]) => {
-                  const hasRunning = tools.some((t) => t.status === 'running')
-                  const isOpen = hasRunning || expandedChatTools.has(groupKey)
-                  const latestName = tools[tools.length - 1]?.name ?? ''
-                  return (
-                    <div key={groupKey} className="wt-tool-group">
+                  const lastTextBlockIdx = hasOrderedBlocks
+                    ? msg.blocks!.reduce((acc, b, i) => (b.type === 'text' ? i : acc), -1)
+                    : -1
+
+                  const renderTurnProcessHeader = () => {
+                    if (!showTurnHeader) return null
+                    const label = stopped
+                      ? '已停止'
+                      : failed
+                        ? '处理失败'
+                        : durationParts
+                          ? '已完成，用时 '
+                          : '已完成'
+                    return (
                       <button
                         type="button"
-                        className="wt-tool-group-header"
-                        onClick={() => {
-                          setExpandedChatTools((prev) => {
-                            const next = new Set(prev)
-                            if (next.has(groupKey)) next.delete(groupKey)
-                            else next.add(groupKey)
-                            return next
-                          })
-                        }}
+                        className="dsh-turn-process-btn"
+                        disabled={!hasProcess}
+                        aria-expanded={hasProcess ? processOpen : undefined}
+                        onClick={toggleProcess}
                       >
-                        <span className="wt-tool-group-title">
-                          {hasRunning ? (
-                            <Loader2 size={12} className="spin-icon" color="#818cf8" />
-                          ) : (
-                            <Wrench size={12} color="#34d399" />
-                          )}
-                          <span style={{ fontWeight: 500, color: 'var(--text)' }}>
-                            {hasRunning ? `正在执行工具（${tools.length}）` : `执行了 ${tools.length} 项工具`}
-                          </span>
-                          {!isOpen && latestName && (
-                            <span className="wt-tool-group-preview">{latestName}</span>
+                        <span>
+                          {label}
+                          {durationParts?.map((p, i) => (
+                            <span key={i} className={p.numeric ? 'dsh-duration-num' : undefined}>
+                              {p.text}
+                            </span>
+                          ))}
+                          {processToolCount > 0 && (
+                            <span style={{ color: 'var(--text-muted)' }}> · {processToolCount} 次工具调用</span>
                           )}
                         </span>
-                        {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        {hasProcess && (processOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
                       </button>
-                      {isOpen && (
-                        <div className="wt-tool-list">
-                          {tools.map((tc) => {
-                            const detailKey = `${groupKey}:${tc.id}`
-                            const detailOpen = expandedChatToolDetails.has(detailKey)
-                            const parsed = parseToolDetail(tc.detail)
-                            const hasDetail = Boolean(parsed.args || parsed.result)
-                            return (
-                              <div key={tc.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                <button
-                                  type="button"
-                                  className="wt-tool-row is-clickable"
-                                  onClick={() => {
-                                    setExpandedChatToolDetails((prev) => {
-                                      const next = new Set(prev)
-                                      if (next.has(detailKey)) next.delete(detailKey)
-                                      else next.add(detailKey)
-                                      return next
-                                    })
-                                  }}
-                                >
-                                  {tc.status === 'running' ? (
-                                    <Loader2 size={11} className="spin-icon" color="#818cf8" />
-                                  ) : tc.status === 'error' ? (
-                                    <AlertCircle size={11} color="#f87171" />
-                                  ) : (
-                                    <CheckCircle2 size={11} color="#4ade80" />
-                                  )}
-                                  <span style={{ flex: 1, textAlign: 'left' }}>{tc.name}</span>
-                                  {detailOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                                </button>
-                                {detailOpen && (
-                                  <div className="wt-tool-detail-box">
-                                    {hasDetail ? (
-                                      <>
-                                        {parsed.args && (
-                                          <div className="wt-tool-detail-section">
-                                            <div className="wt-tool-detail-label">参数</div>
-                                            <pre className="wt-tool-detail-pre">{parsed.args}</pre>
-                                          </div>
-                                        )}
-                                        {parsed.result && (
-                                          <div className="wt-tool-detail-section">
-                                            <div className="wt-tool-detail-label">返回结果</div>
-                                            <pre className="wt-tool-detail-pre">{parsed.result}</pre>
-                                          </div>
-                                        )}
-                                      </>
-                                    ) : (
-                                      <div className="wt-tool-detail-empty">暂无参数或返回详情</div>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )
-                }
+                    )
+                  }
 
-                const renderThinkingCard = (thinkKey: string, thinkText: string) => {
-                  const isOpen = expandedThinking.has(thinkKey)
-                  return (
-                    <div key={thinkKey} className="wt-tool-group">
-                      <button
-                        type="button"
-                        className="wt-tool-group-header"
-                        onClick={() => {
-                          setExpandedThinking((prev) => {
-                            const next = new Set(prev)
-                            if (next.has(thinkKey)) next.delete(thinkKey)
-                            else next.add(thinkKey)
-                            return next
-                          })
-                        }}
-                      >
-                        <span className="wt-tool-group-title">
-                          <Sparkles size={12} color="#a5b4fc" />
-                          <span>思考过程</span>
-                        </span>
-                        {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                      </button>
-                      {isOpen && (
-                        <div
-                          style={{
-                            padding: '8px 10px',
-                            fontSize: 11.5,
-                            color: 'var(--text-muted)',
-                            whiteSpace: 'pre-wrap',
-                            borderTop: '1px solid var(--border-subtle)',
-                            lineHeight: 1.5
-                          }}
-                        >
-                          {thinkText}
-                        </div>
-                      )}
-                    </div>
-                  )
-                }
-
-                // Chronological blocks rendering (new messages)
-                if (msg.blocks && msg.blocks.length > 0) {
-                  return (
-                    <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '90%' }}>
-                      {msg.blocks.map((blk) => {
+                  const renderAssistantBody = () => {
+                    if (hasOrderedBlocks) {
+                      return msg.blocks!.map((blk, i) => {
+                        const isProcessBlk =
+                          blk.type === 'thinking' ||
+                          blk.type === 'tool_group' ||
+                          (blk.type === 'text' && lastTextBlockIdx >= 0 && i !== lastTextBlockIdx)
+                        if (showTurnHeader && !processOpen && isProcessBlk) {
+                          return null
+                        }
                         if (blk.type === 'thinking') {
-                          return renderThinkingCard(`${msg.id}:${blk.id}`, blk.text)
+                          return renderThinkingCard(`${msg.id}:${blk.id}`, blk.text, isStreaming)
                         }
                         if (blk.type === 'tool_group') {
                           return renderToolGroupCard(`${msg.id}:${blk.id}`, blk.tools)
@@ -1434,96 +1685,219 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                             )}
                           </div>
                         )
-                      })}
-                    </div>
-                  )
-                }
+                      })
+                    }
 
-                // Fallback for legacy messages stored without ordered blocks
-                return (
-                  <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '90%' }}>
-                    {msg.thinking && renderThinkingCard(msg.id, msg.thinking)}
-                    {msg.toolCalls.length > 0 && renderToolGroupCard(msg.id, msg.toolCalls)}
-                    {(msg.content || msg.status === 'streaming') && (
-                      <div className={msg.status === 'error' ? 'wt-error-card' : 'wt-assistant-block'}>
-                        {msg.status === 'error' ? (
-                          msg.content
-                        ) : (
-                          <div className="md-body">
-                            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-                              {msg.content || '思考中…'}
-                            </ReactMarkdown>
+                    return (
+                      <>
+                        {(!showTurnHeader || processOpen) && msg.thinking && renderThinkingCard(msg.id, msg.thinking, isStreaming)}
+                        {(!showTurnHeader || processOpen) && msg.toolCalls.length > 0 && renderToolGroupCard(msg.id, msg.toolCalls)}
+                        {(msg.content || msg.status === 'streaming') && (
+                          <div className={msg.status === 'error' ? 'wt-error-card' : 'wt-assistant-block'}>
+                            {msg.status === 'error' ? (
+                              msg.content
+                            ) : (
+                              <div className="md-body">
+                                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                                  {msg.content || '思考中…'}
+                                </ReactMarkdown>
+                              </div>
+                            )}
                           </div>
                         )}
+                      </>
+                    )
+                  }
+
+                  return (
+                    <div key={msg.id} className="dsh-msg-assistant-wrap">
+                      {renderTurnProcessHeader()}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                        {renderAssistantBody()}
                       </div>
-                    )}
-                  </div>
-                )
-              })
+                      {!isStreaming && (
+                        <MessageActionsRow
+                          text={msg.content}
+                          time={msg.completedAt ?? msg.createdAt}
+                          clock="end"
+                          alwaysVisible={isLastAssistant && Boolean(msg.content)}
+                          usageTotal={msg.usage?.totalTokens}
+                          calendarDay={calendarDay}
+                        />
+                      )}
+                    </div>
+                  )
+                })
+              )}
+              {isConvRunning && <RunningStatusBar startTime={activeRunStartTime} />}
+              <div ref={chatEndRef} />
+            </div>
+            {!followingTail && (
+              <Tooltip title="回到底部" placement="left">
+                <button
+                  type="button"
+                  className="dsh-to-bottom-btn"
+                  aria-label="回到底部"
+                  onClick={scrollChatToBottom}
+                >
+                  <ChevronDown size={16} />
+                </button>
+              </Tooltip>
             )}
-            <div ref={chatEndRef} />
           </div>
 
           {/* Native Composer */}
           <div style={{ padding: '12px 24px 18px', borderTop: '1px solid var(--border-subtle)', background: 'var(--bg-panel)' }}>
             {activeQueue.length > 0 && activeConvId && (
-              <div
-                style={{
-                  marginBottom: 8,
-                  padding: '6px 10px',
-                  borderRadius: 8,
-                  border: '1px solid var(--border-subtle)',
-                  background: 'rgba(99,102,241,0.06)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <div style={{ fontSize: 11, color: '#a5b4fc', fontWeight: 500 }}>
-                    {activeQueuePaused
-                      ? `待发送队列已暂停（${activeQueue.length}）`
-                      : `待发送队列（${activeQueue.length}）· 当前轮次结束后自动发送`}
-                  </div>
-                  {activeQueuePaused && (
-                    <Button
-                      size="small"
-                      type="link"
-                      style={{ height: 20, paddingInline: 4, fontSize: 11 }}
-                      onClick={() => setQueuePausedByConv((prev) => ({ ...prev, [activeConvId]: false }))}
-                    >
-                      继续发送
-                    </Button>
-                  )}
-                </div>
-                {activeQueue.map((item) => (
-                  <div
-                    key={item.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      fontSize: 12,
-                      color: 'var(--text-secondary)'
-                    }}
+              <div className="dsh-queue-dock" data-queue-dock="">
+                {(activeQueue.length > 1 || activeQueuePaused) && (
+                  <button
+                    type="button"
+                    className="dsh-queue-header"
+                    onClick={() =>
+                      setQueueExpandedByConv((prev) => ({
+                        ...prev,
+                        [activeConvId]: !prev[activeConvId]
+                      }))
+                    }
                   >
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {item.text || `[${item.filePaths.length} 个附件]`}
+                    <span>
+                      {activeQueuePaused
+                        ? `待发送队列已暂停（${activeQueue.length}）`
+                        : `待发送队列（${activeQueue.length}）· 当前轮次结束后自动发送`}
                     </span>
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<X size={12} />}
-                      onClick={() => {
-                        setQueuedByConv((prev) => ({
-                          ...prev,
-                          [activeConvId]: (prev[activeConvId] ?? []).filter((q) => q.id !== item.id)
-                        }))
-                      }}
-                    />
+                    <Space size={6} onClick={(e) => e.stopPropagation()}>
+                      {activeQueuePaused && (
+                        <Button
+                          size="small"
+                          type="link"
+                          style={{ height: 20, paddingInline: 4, fontSize: 11 }}
+                          onClick={() =>
+                            setQueuePausedByConv((prev) => ({ ...prev, [activeConvId]: false }))
+                          }
+                        >
+                          继续发送
+                        </Button>
+                      )}
+                      {activeQueue.length > 1 && (
+                        <span
+                          style={{ display: 'inline-flex', alignItems: 'center' }}
+                          onClick={() =>
+                            setQueueExpandedByConv((prev) => ({
+                              ...prev,
+                              [activeConvId]: !prev[activeConvId]
+                            }))
+                          }
+                        >
+                          {activeQueueExpanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                        </span>
+                      )}
+                    </Space>
+                  </button>
+                )}
+                {(activeQueue.length === 1 || activeQueueExpanded) && (
+                  <div className="dsh-queue-list">
+                    {activeQueue.map((item) => {
+                      const isEditing = editingQueueItem?.id === item.id
+                      return (
+                        <div key={item.id} className="dsh-queue-row">
+                          {isEditing ? (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}>
+                              <Input
+                                size="small"
+                                value={editingQueueItem.text}
+                                autoFocus
+                                onChange={(e) =>
+                                  setEditingQueueItem({ id: item.id, text: e.target.value })
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && editingQueueItem.text.trim()) {
+                                    setQueuedByConv((prev) => ({
+                                      ...prev,
+                                      [activeConvId]: (prev[activeConvId] ?? []).map((q) =>
+                                        q.id === item.id
+                                          ? { ...q, text: editingQueueItem.text.trim() }
+                                          : q
+                                      )
+                                    }))
+                                    setEditingQueueItem(null)
+                                  } else if (e.key === 'Escape') {
+                                    setEditingQueueItem(null)
+                                  }
+                                }}
+                              />
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<Check size={12} color="#4ade80" />}
+                                disabled={!editingQueueItem.text.trim()}
+                                onClick={() => {
+                                  setQueuedByConv((prev) => ({
+                                    ...prev,
+                                    [activeConvId]: (prev[activeConvId] ?? []).map((q) =>
+                                      q.id === item.id
+                                        ? { ...q, text: editingQueueItem.text.trim() }
+                                        : q
+                                    )
+                                  }))
+                                  setEditingQueueItem(null)
+                                }}
+                              />
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<X size={12} />}
+                                onClick={() => setEditingQueueItem(null)}
+                              />
+                            </div>
+                          ) : (
+                            <>
+                              <span
+                                style={{
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                  flex: 1
+                                }}
+                              >
+                                {item.text || `[${item.filePaths.length} 个附件]`}
+                              </span>
+                              <Space size={2}>
+                                {item.text && (
+                                  <Tooltip title="编辑">
+                                    <Button
+                                      size="small"
+                                      type="text"
+                                      icon={<Pencil size={11} />}
+                                      onClick={() =>
+                                        setEditingQueueItem({ id: item.id, text: item.text })
+                                      }
+                                    />
+                                  </Tooltip>
+                                )}
+                                <Tooltip title="删除">
+                                  <Button
+                                    size="small"
+                                    type="text"
+                                    icon={<Trash2 size={11} />}
+                                    onClick={() => {
+                                      setQueuedByConv((prev) => ({
+                                        ...prev,
+                                        [activeConvId]: (prev[activeConvId] ?? []).filter(
+                                          (q) => q.id !== item.id
+                                        )
+                                      }))
+                                    }}
+                                  />
+                                </Tooltip>
+                              </Space>
+                            </>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
-                ))}
+                )}
               </div>
             )}
             <div className="dsh-composer-card">
@@ -1608,33 +1982,52 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                       })
                     }}
                   />
-                  {isConvRunning && composerEmpty ? (
-                    <Tooltip title="暂停当前调度">
+                  {primaryStops ? (
+                    <Tooltip title="停止当前调度">
                       <Button
                         type="primary"
                         danger
                         shape="circle"
                         size="small"
+                        aria-label="停止当前调度"
                         icon={<Square size={11} fill="currentColor" />}
                         loading={aborting}
                         onClick={() => void handleAbort()}
                       />
                     </Tooltip>
+                  ) : primaryResumesQueue ? (
+                    <Tooltip title="继续发送队列">
+                      <Button
+                        type="primary"
+                        shape="circle"
+                        size="small"
+                        aria-label="继续发送队列"
+                        icon={<Play size={12} fill="currentColor" />}
+                        onClick={() => {
+                          if (activeConvId) {
+                            setQueuePausedByConv((prev) => ({ ...prev, [activeConvId]: false }))
+                          }
+                        }}
+                      />
+                    </Tooltip>
                   ) : (
                     <Tooltip
                       title={
-                        isConvRunning && !composerEmpty
-                          ? '加入发送队列（当前轮次结束后自动发送）'
-                          : '发送'
+                        sending
+                          ? '正在发送…'
+                          : isConvRunning && !composerEmpty
+                            ? '加入发送队列（当前轮次结束后自动发送）'
+                            : '发送'
                       }
                     >
                       <Button
                         type="primary"
                         shape="circle"
                         size="small"
+                        aria-label={sending ? '正在发送' : isConvRunning && !composerEmpty ? '加入发送队列' : '发送'}
                         icon={<Send size={13} />}
                         loading={sending}
-                        disabled={!isConvRunning && composerEmpty}
+                        disabled={(!isConvRunning && composerEmpty) || aborting}
                         onClick={() => void handleSend()}
                       />
                     </Tooltip>

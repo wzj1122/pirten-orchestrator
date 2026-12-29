@@ -1095,6 +1095,15 @@ export class Repositories {
           blocks = undefined
         }
       }
+      let usage: DshMessageItem['usage'] = null
+      if (row.usage_json) {
+        try {
+          const parsed = JSON.parse(String(row.usage_json))
+          if (parsed && typeof parsed === 'object') usage = parsed as DshMessageItem['usage']
+        } catch {
+          usage = null
+        }
+      }
       return {
         id: String(row.id),
         conversationId: String(row.conversation_id),
@@ -1104,6 +1113,13 @@ export class Repositories {
         toolCalls,
         ...(blocks && blocks.length > 0 ? { blocks } : {}),
         status: String(row.status) as DshMessageItem['status'],
+        startedAt: row.started_at === null || row.started_at === undefined ? null : Number(row.started_at),
+        completedAt: row.completed_at === null || row.completed_at === undefined ? null : Number(row.completed_at),
+        stopReason:
+          row.stop_reason === null || row.stop_reason === undefined
+            ? null
+            : (String(row.stop_reason) as DshMessageItem['stopReason']),
+        ...(usage ? { usage } : {}),
         createdAt: Number(row.created_at)
       }
     })
@@ -1117,6 +1133,10 @@ export class Repositories {
     toolCalls?: DshToolCallItem[]
     blocks?: DshMessageBlock[]
     status?: DshMessageItem['status']
+    startedAt?: number | null
+    completedAt?: number | null
+    stopReason?: DshMessageItem['stopReason']
+    usage?: DshMessageItem['usage']
     createdAt?: number
     skipTouch?: boolean
   }): DshMessageItem {
@@ -1125,9 +1145,15 @@ export class Repositories {
     const toolCalls = input.toolCalls ?? []
     const blocks = input.blocks ?? []
     const status = input.status ?? 'done'
+    const startedAt = input.startedAt ?? null
+    const completedAt = input.completedAt ?? null
+    const stopReason = input.stopReason ?? null
+    const usage = input.usage ?? null
     this.db.raw.run(
-      `INSERT INTO dsh_messages (id, conversation_id, role, content, thinking, tool_calls_json, blocks_json, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO dsh_messages (
+         id, conversation_id, role, content, thinking, tool_calls_json, blocks_json,
+         status, started_at, completed_at, stop_reason, usage_json, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         input.conversationId,
@@ -1137,6 +1163,10 @@ export class Repositories {
         toolCalls.length > 0 ? JSON.stringify(toolCalls) : null,
         blocks.length > 0 ? JSON.stringify(blocks) : null,
         status,
+        startedAt,
+        completedAt,
+        stopReason,
+        usage ? JSON.stringify(usage) : null,
         now
       ]
     )
@@ -1156,6 +1186,10 @@ export class Repositories {
       toolCalls,
       ...(blocks.length > 0 ? { blocks } : {}),
       status,
+      startedAt,
+      completedAt,
+      stopReason,
+      ...(usage ? { usage } : {}),
       createdAt: now
     }
   }
@@ -1168,6 +1202,10 @@ export class Repositories {
       toolCalls: DshToolCallItem[]
       blocks: DshMessageBlock[]
       status: DshMessageItem['status']
+      startedAt: number | null
+      completedAt: number | null
+      stopReason: DshMessageItem['stopReason']
+      usage: DshMessageItem['usage']
     }>
   ): void {
     const rows = this.queryAll<Record<string, SqlValue>>('SELECT * FROM dsh_messages WHERE id = ?', [
@@ -1195,8 +1233,36 @@ export class Repositories {
     }
     const nextTools = patch.toolCalls ?? currentTools
     const nextBlocks = patch.blocks ?? currentBlocks
+    const nextStartedAt =
+      patch.startedAt !== undefined
+        ? patch.startedAt
+        : row.started_at === null || row.started_at === undefined
+          ? null
+          : Number(row.started_at)
+    const nextCompletedAt =
+      patch.completedAt !== undefined
+        ? patch.completedAt
+        : row.completed_at === null || row.completed_at === undefined
+          ? null
+          : Number(row.completed_at)
+    const nextStopReason =
+      patch.stopReason !== undefined
+        ? patch.stopReason
+        : row.stop_reason === null || row.stop_reason === undefined
+          ? null
+          : String(row.stop_reason)
+    const nextUsageJson =
+      patch.usage !== undefined
+        ? patch.usage
+          ? JSON.stringify(patch.usage)
+          : null
+        : row.usage_json === null || row.usage_json === undefined
+          ? null
+          : String(row.usage_json)
     this.exec(
-      `UPDATE dsh_messages SET content = ?, thinking = ?, tool_calls_json = ?, blocks_json = ?, status = ?
+      `UPDATE dsh_messages
+       SET content = ?, thinking = ?, tool_calls_json = ?, blocks_json = ?,
+           status = ?, started_at = ?, completed_at = ?, stop_reason = ?, usage_json = ?
        WHERE id = ?`,
       [
         patch.content !== undefined ? patch.content : String(row.content),
@@ -1208,9 +1274,42 @@ export class Repositories {
         nextTools.length > 0 ? JSON.stringify(nextTools) : null,
         nextBlocks.length > 0 ? JSON.stringify(nextBlocks) : null,
         patch.status ?? String(row.status),
+        nextStartedAt,
+        nextCompletedAt,
+        nextStopReason,
+        nextUsageJson,
         id
       ]
     )
+  }
+
+  finalizeStreamingDshMessages(
+    conversationId?: string,
+    stopReason: DshMessageItem['stopReason'] = 'aborted',
+    completedAt: number = Date.now()
+  ): string[] {
+    const rows = conversationId
+      ? this.queryAll<Record<string, SqlValue>>(
+          "SELECT id FROM dsh_messages WHERE conversation_id = ? AND status = 'streaming'",
+          [conversationId]
+        )
+      : this.queryAll<Record<string, SqlValue>>(
+          "SELECT id FROM dsh_messages WHERE status = 'streaming'"
+        )
+    if (rows.length === 0) return []
+    const ids = rows.map((r) => String(r.id))
+    for (const id of ids) {
+      this.db.raw.run(
+        `UPDATE dsh_messages
+         SET status = 'done',
+             completed_at = COALESCE(completed_at, ?),
+             stop_reason = COALESCE(stop_reason, ?)
+         WHERE id = ?`,
+        [completedAt, stopReason ?? 'aborted', id]
+      )
+    }
+    this.db.persist()
+    return ids
   }
 
   purgeInjectedDshSystemMessages(): number {

@@ -1237,3 +1237,225 @@ button:focus-visible,
   color: #f4f4f5;
   font-weight: 600;
 }
+
+/* ============================================================
+ * DSH Chat UI Replication: RunningStatus, TurnProcess,
+ * MessageIconActions, ReasoningRow, QueueDock, ToBottom
+ * ============================================================ */
+
+.dsh-chat-scroll-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dsh-running-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0 4px;
+  max-width: 90%;
+}
+
+.dsh-running-divider {
+  width: 2px;
+  height: 14px;
+  border-radius: 2px;
+  background: #60a5fa;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.dsh-running-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #93c5fd;
+}
+
+.dsh-shimmer-text {
+  background: linear-gradient(90deg, #60a5fa 0%, #e0f2fe 50%, #60a5fa 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: dsh-shimmer 2s linear infinite;
+}
+
+@keyframes dsh-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.dsh-turn-process-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.dsh-turn-process-btn:hover:not(:disabled) {
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.dsh-turn-process-btn:disabled {
+  cursor: default;
+}
+
+.dsh-duration-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-reason-preview {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 440px;
+}
+
+.dsh-msg-user-wrap,
+.dsh-msg-assistant-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dsh-msg-user-wrap {
+  align-items: flex-end;
+}
+
+.dsh-msg-assistant-wrap {
+  align-items: flex-start;
+  max-width: 90%;
+}
+
+.dsh-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  color: var(--text-muted);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.dsh-msg-actions.always,
+.dsh-msg-user-wrap:hover .dsh-msg-actions,
+.dsh-msg-assistant-wrap:hover .dsh-msg-actions {
+  opacity: 1;
+}
+
+.dsh-msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.dsh-msg-action-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.dsh-msg-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.dsh-to-bottom-btn {
+  position: absolute;
+  right: 24px;
+  bottom: 16px;
+  z-index: 10;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(24, 24, 27, 0.92);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.dsh-to-bottom-btn:hover {
+  background: #27272a;
+  border-color: rgba(255, 255, 255, 0.25);
+  transform: translateY(-1px);
+}
+
+.dsh-queue-dock {
+  margin-bottom: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(99, 102, 241, 0.06);
+  overflow: hidden;
+}
+
+.dsh-queue-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: #a5b4fc;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dsh-queue-header:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.dsh-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px 6px;
+}
+
+.dsh-queue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dsh-queue-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}

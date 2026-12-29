@@ -24,6 +24,7 @@ const execFileAsync = promisify(execFile)
 
 export const DSH_PACKAGE = {
   npmPackage: '@deepseek-ai/dsh',
+  installSpec: '@deepseek-ai/dsh@latest',
   defaultBin: 'dsh',
   displayName: 'DSH (DeepSeek Harness)'
 }
@@ -177,6 +178,26 @@ function getEnrichedEnv(): NodeJS.ProcessEnv {
 }
 
 /**
+ * Checks whether a Node.js version satisfies `@deepseek-ai/dsh` engines requirement:
+ * `^24.22.3 || >=26.13.1`.
+ */
+export function meetsDshNodeRequirement(version: string | null): boolean {
+  if (!version) return false
+  const m = String(version).trim().match(/^v?(\d+)\.(\d+)\.(\d+)/)
+  if (!m) return false
+  const major = Number(m[1])
+  const minor = Number(m[2])
+  const patch = Number(m[3])
+  if (major === 24) {
+    return minor > 22 || (minor === 22 && patch >= 3)
+  }
+  if (major === 26) {
+    return minor > 13 || (minor === 13 && patch >= 1)
+  }
+  return major > 26
+}
+
+/**
  * Resolves Node.js version info using enriched PATH (compatible with GUI launches).
  */
 export async function resolveNodeInfo(): Promise<{
@@ -217,7 +238,7 @@ export async function resolveNodeInfo(): Promise<{
       available: Boolean(version),
       version,
       majorVersion,
-      meetsDshRequirement: majorVersion !== null && majorVersion >= 24,
+      meetsDshRequirement: meetsDshNodeRequirement(version),
       managed
     }
   } catch (err) {
@@ -307,7 +328,7 @@ function runNpmInstall(
   env: NodeJS.ProcessEnv,
   onLog: (chunk: string) => void
 ): Promise<{ exitCode: number | null; stderrText: string }> {
-  const args = ['install', '-g', pkg]
+  const args = ['install', '-g', pkg, '--no-audit', '--no-fund']
   if (registryUrl) {
     args.push(`--registry=${registryUrl}`)
   }
@@ -430,15 +451,33 @@ export async function installPackageGlobally(
   }
 
   const registries = await buildRegistryAttemptOrder(options, onLog)
+  const installSpec = target === 'dsh' ? DSH_PACKAGE.installSpec : meta.npmPackage
   let exitCode: number | null = -1
   let usedRegistry: string | null = null
 
   for (let i = 0; i < registries.length; i++) {
     const registryUrl = registries[i]
     const label = registryUrl ?? '本机默认源'
-    onLog(`\n> npm install -g ${meta.npmPackage}${registryUrl ? ` --registry=${registryUrl}` : ''} [${label}]\n`)
+    onLog(`\n> npm install -g ${installSpec} --no-audit --no-fund${registryUrl ? ` --registry=${registryUrl}` : ''} [${label}]\n`)
 
-    let attempt = await runNpmInstall(npmBin, meta.npmPackage, registryUrl, baseEnv, onLog)
+    let attempt = await runNpmInstall(npmBin, installSpec, registryUrl, baseEnv, onLog)
+    if (
+      attempt.exitCode !== 0 &&
+      /ETARGET|notarget/i.test(attempt.stderrText)
+    ) {
+      const lookupRegistries = [
+        registryUrl || 'https://registry.npmmirror.com',
+        'https://registry.npmjs.org'
+      ]
+      const latestMeta = await fetchLatestPkgVersion(meta.npmPackage, lookupRegistries)
+      if (latestMeta.version) {
+        const exactSpec = `${meta.npmPackage}@${latestMeta.version}`
+        onLog(
+          `\n[INFO] 检测到目标版本解析失败（ETARGET），自动锁定精确版本 ${exactSpec} 重试安装…\n`
+        )
+        attempt = await runNpmInstall(npmBin, exactSpec, registryUrl, baseEnv, onLog)
+      }
+    }
     if (
       attempt.exitCode !== 0 &&
       process.platform !== 'win32' &&
@@ -453,7 +492,7 @@ export async function installPackageGlobally(
       }
       onLog(`\n[INFO] 检测到全局目录无写入权限，自动切换至用户目录 ${userPrefix} 重试安装…\n`)
       baseEnv.npm_config_prefix = userPrefix
-      attempt = await runNpmInstall(npmBin, meta.npmPackage, registryUrl, baseEnv, onLog)
+      attempt = await runNpmInstall(npmBin, installSpec, registryUrl, baseEnv, onLog)
     }
 
     exitCode = attempt.exitCode
