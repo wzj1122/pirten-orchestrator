@@ -928,7 +928,14 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       const stripped = stripSystemReminders(m.content)
       result.push(stripped !== m.content ? { ...m, content: stripped } : m)
     }
+    const sortKey = (m: DshMessageItem) =>
+      m.role === 'assistant' && typeof m.completedAt === 'number' && m.completedAt > m.createdAt
+        ? m.completedAt
+        : m.createdAt
     return result
+      .map((item, idx) => ({ item, idx, key: sortKey(item) }))
+      .sort((a, b) => (a.key !== b.key ? a.key - b.key : a.idx - b.idx))
+      .map((x) => x.item)
   }, [messages])
 
   // Layer 2 idle-DSH auto-wake via native JSON-RPC, routed to each task's originating conversation
