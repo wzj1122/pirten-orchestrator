@@ -259,6 +259,16 @@ async function bootstrap(): Promise<void> {
     }
   })
 
+  try {
+    dshRuntime.importLegacySessions()
+    const backfilled = repos.backfillTaskConversations()
+    if (backfilled > 0) {
+      appLog('INFO', 'migration', `backfilled conversation_id for ${backfilled} historical tasks`)
+    }
+  } catch {
+    // ignore startup backfill errors
+  }
+
   // Reconcile any stale tasks left in 'running'/'handing_off'/'verifying' from a previous exit
   for (const t of repos.listTasks()) {
     if (t.status === 'running' || t.status === 'handing_off' || t.status === 'verifying') {

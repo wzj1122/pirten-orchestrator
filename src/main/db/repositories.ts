@@ -716,6 +716,146 @@ export class Repositories {
     ])
   }
 
+  /**
+   * Backfills `conversation_id` on historical tasks/runs that were created before
+   * explicit conversation attribution existed.
+   *
+   * Pass 1 (authoritative): exact match of `task.id` (preferred) or `task.run_id`
+   *   inside `dsh_messages` (`tool_calls_json`, `blocks_json`, `content`).
+   * Pass 2 (fallback): exact `project_path` reference/workspaceDir + active time window.
+   */
+  backfillTaskConversations(): number {
+    const unlinked = this.queryAll<Record<string, SqlValue>>(
+      `SELECT t.id, t.run_id, t.created_at, r.project_path, r.conversation_id AS run_conversation_id
+       FROM tasks t
+       LEFT JOIN runs r ON r.id = t.run_id
+       WHERE t.conversation_id IS NULL OR t.conversation_id = ''
+       ORDER BY t.created_at ASC`
+    )
+    if (unlinked.length === 0) return 0
+
+    const convs = this.queryAll<Record<string, SqlValue>>(
+      'SELECT id, title, workspace_dir, created_at, updated_at FROM dsh_conversations'
+    )
+    if (convs.length === 0) return 0
+
+    const msgs = this.queryAll<Record<string, SqlValue>>(
+      'SELECT conversation_id, content, tool_calls_json, blocks_json, created_at FROM dsh_messages ORDER BY created_at ASC'
+    )
+
+    const msgBlobs = msgs.map((m) => ({
+      conversationId: String(m.conversation_id ?? ''),
+      createdAt: Number(m.created_at ?? 0),
+      blob: `${String(m.tool_calls_json ?? '')}\n${String(m.blocks_json ?? '')}\n${String(m.content ?? '')}`
+    }))
+
+    const convStats = new Map<
+      string,
+      {
+        id: string
+        workspaceDir: string
+        title: string
+        minAt: number
+        maxAt: number
+        allText: string
+      }
+    >()
+    for (const c of convs) {
+      const id = String(c.id)
+      const createdAt = Number(c.created_at ?? 0)
+      const updatedAt = Number(c.updated_at ?? createdAt)
+      convStats.set(id, {
+        id,
+        workspaceDir: String(c.workspace_dir ?? '').trim(),
+        title: String(c.title ?? ''),
+        minAt: createdAt,
+        maxAt: Math.max(createdAt, updatedAt),
+        allText: String(c.title ?? '')
+      })
+    }
+    for (const m of msgBlobs) {
+      const st = convStats.get(m.conversationId)
+      if (!st) continue
+      if (m.createdAt > 0 && m.createdAt < st.minAt) st.minAt = m.createdAt
+      if (m.createdAt > st.maxAt) st.maxAt = m.createdAt
+      st.allText += `\n${m.blob}`
+    }
+
+    const FIVE_MIN = 5 * 60_000
+    const THIRTY_MIN = 30 * 60_000
+    let updatedCount = 0
+
+    for (const row of unlinked) {
+      const taskId = String(row.id)
+      const runId = String(row.run_id ?? '')
+      const taskCreatedAt = Number(row.created_at ?? 0)
+      const projectPath = String(row.project_path ?? '').trim()
+      const runConvId = row.run_conversation_id ? String(row.run_conversation_id) : ''
+
+      let matchedConvId: string | null = null
+
+      // Pass 1: exact task.id match, then run_id match in dsh_messages
+      for (const m of msgBlobs) {
+        if (m.conversationId && convStats.has(m.conversationId) && m.blob.includes(taskId)) {
+          matchedConvId = m.conversationId
+          break
+        }
+      }
+      if (!matchedConvId && runId) {
+        for (const m of msgBlobs) {
+          if (m.conversationId && convStats.has(m.conversationId) && m.blob.includes(runId)) {
+            matchedConvId = m.conversationId
+            break
+          }
+        }
+      }
+
+      // Pass 2: projectPath + time window fallback
+      if (!matchedConvId && projectPath) {
+        const normProj = path.resolve(projectPath)
+        let bestDist = Number.POSITIVE_INFINITY
+        for (const st of convStats.values()) {
+          const normWs = st.workspaceDir ? path.resolve(st.workspaceDir) : ''
+          const mentionsPath =
+            (normWs && normWs === normProj) ||
+            st.allText.includes(projectPath) ||
+            st.allText.includes(normProj)
+          if (!mentionsPath) continue
+          const winStart = st.minAt - FIVE_MIN
+          const winEnd = st.maxAt + THIRTY_MIN
+          if (taskCreatedAt < winStart || taskCreatedAt > winEnd) continue
+          const dist = Math.min(
+            Math.abs(taskCreatedAt - st.minAt),
+            Math.abs(taskCreatedAt - st.maxAt)
+          )
+          if (dist < bestDist) {
+            bestDist = dist
+            matchedConvId = st.id
+          }
+        }
+      }
+
+      if (matchedConvId) {
+        this.db.raw.run('UPDATE tasks SET conversation_id = ? WHERE id = ?', [
+          matchedConvId,
+          taskId
+        ])
+        if (runId && !runConvId) {
+          this.db.raw.run(
+            "UPDATE runs SET conversation_id = ? WHERE id = ? AND (conversation_id IS NULL OR conversation_id = '')",
+            [matchedConvId, runId]
+          )
+        }
+        updatedCount++
+      }
+    }
+
+    if (updatedCount > 0) {
+      this.db.persist()
+    }
+    return updatedCount
+  }
+
   updateRunStatus(id: string, status: RunStatus): void {
     this.exec('UPDATE runs SET status = ?, updated_at = ? WHERE id = ?', [status, Date.now(), id])
   }
