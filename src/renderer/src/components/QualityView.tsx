@@ -37,7 +37,7 @@ export const QualityView: React.FC<QualityViewProps> = ({ accounts, settings, on
   const [details, setDetails] = useState<PirtenQualityDetails | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [filter, setFilter] = useState<'all' | 'rescuable' | 'pass' | 'fail'>('all')
+  const [filter, setFilter] = useState<'all' | 'pending' | 'rescuable' | 'pass' | 'fail'>('all')
   const [rescuingId, setRescuingId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -62,6 +62,11 @@ export const QualityView: React.FC<QualityViewProps> = ({ accounts, settings, on
 
   useEffect(() => {
     void loadDetails(selectedAccountId)
+    if (!selectedAccountId) return
+    const timer = setInterval(() => {
+      void loadDetails(selectedAccountId)
+    }, 30_000)
+    return () => clearInterval(timer)
   }, [selectedAccountId, loadDetails])
 
   const handleRescue = async (item: PirtenQualitySessionItem) => {
@@ -89,12 +94,16 @@ export const QualityView: React.FC<QualityViewProps> = ({ accounts, settings, on
 
   const visibleSessions = useMemo(() => {
     const list = details?.sessions ?? []
+    if (filter === 'pending') return list.filter((s) => s.verdict === 'pending' || s.verdict === 'in_progress')
     if (filter === 'rescuable') return list.filter((s) => s.canRescue)
     if (filter === 'pass') return list.filter((s) => s.verdict === 'pass')
     if (filter === 'fail') return list.filter((s) => s.verdict === 'fail')
     return list
   }, [details, filter])
 
+  const pendingCount = (details?.sessions ?? []).filter(
+    (s) => s.verdict === 'pending' || s.verdict === 'in_progress'
+  ).length
   const rescuableCount = (details?.sessions ?? []).filter((s) => s.canRescue).length
   const need90 = details ? calcNeededForRate(details.passed, details.judged, 90) : 0
   const need95 = details ? calcNeededForRate(details.passed, details.judged, 95) : 0
@@ -218,6 +227,7 @@ export const QualityView: React.FC<QualityViewProps> = ({ accounts, settings, on
                 onChange={(v) => setFilter(v as typeof filter)}
                 options={[
                   { value: 'all', label: `全部 (${details.sessions.length})` },
+                  { value: 'pending', label: `进行中 / 判定中 (${pendingCount})` },
                   { value: 'rescuable', label: `可补救 (${rescuableCount})` },
                   { value: 'pass', label: `合格 (${details.sessions.filter((s) => s.verdict === 'pass').length})` },
                   { value: 'fail', label: `未通过 (${details.sessions.filter((s) => s.verdict === 'fail').length})` }
@@ -242,8 +252,8 @@ export const QualityView: React.FC<QualityViewProps> = ({ accounts, settings, on
                       : item.verdict === 'fail'
                         ? '未通过'
                         : item.verdict === 'in_progress'
-                          ? '进行中'
-                          : '待定'
+                          ? '进行中（实时）'
+                          : '判定中（实时）'
                   return (
                     <div
                       key={item.id}
