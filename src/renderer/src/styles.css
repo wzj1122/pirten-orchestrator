@@ -539,6 +539,10 @@ button:focus-visible,
   border: 1px solid var(--border-subtle);
 }
 
+.worker-timeline > * {
+  flex-shrink: 0;
+}
+
 .wt-user-bubble {
   align-self: flex-end;
   max-width: 86%;
@@ -635,6 +639,7 @@ button:focus-visible,
 .dsh-compact-wrap {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 8px;
   margin: 4px 0;
 }
@@ -674,6 +679,7 @@ button:focus-visible,
 .dsh-system-wrap {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 6px;
   max-width: 90%;
 }
@@ -732,6 +738,7 @@ button:focus-visible,
 }
 
 .wt-tool-group {
+  flex-shrink: 0;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.022);
