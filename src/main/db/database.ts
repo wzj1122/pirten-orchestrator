@@ -223,10 +223,15 @@ export class AppDatabase {
       }
     }
 
+    ensureColumns('runs', [
+      ['conversation_id', 'TEXT']
+    ])
     ensureColumns('tasks', [
       ['model', 'TEXT'],
-      ['reasoning_effort', "TEXT NOT NULL DEFAULT 'medium'"]
+      ['reasoning_effort', "TEXT NOT NULL DEFAULT 'medium'"],
+      ['conversation_id', 'TEXT']
     ])
+    db.run('CREATE INDEX IF NOT EXISTS idx_tasks_conv ON tasks(conversation_id)')
     ensureColumns('sessions', [
       ['tokens_per_sec', 'REAL NOT NULL DEFAULT 0']
     ])

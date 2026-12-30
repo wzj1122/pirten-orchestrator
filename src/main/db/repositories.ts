@@ -634,12 +634,13 @@ export class Repositories {
     status: RunStatus
     autoApprovePlan: boolean
     autoMerge: boolean
+    conversationId?: string | null
   }): OrchestrationRun {
     const id = newId('run')
     const now = Date.now()
     this.exec(
-      `INSERT INTO runs (id, project_path, base_branch, goal, status, auto_approve_plan, auto_merge, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO runs (id, project_path, base_branch, goal, status, auto_approve_plan, auto_merge, conversation_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         input.projectPath,
@@ -648,11 +649,20 @@ export class Repositories {
         input.status,
         input.autoApprovePlan ? 1 : 0,
         input.autoMerge ? 1 : 0,
+        input.conversationId ?? null,
         now,
         now
       ]
     )
     return this.getRun(id)!
+  }
+
+  updateRunConversation(id: string, conversationId: string | null): void {
+    this.exec('UPDATE runs SET conversation_id = ?, updated_at = ? WHERE id = ?', [
+      conversationId,
+      Date.now(),
+      id
+    ])
   }
 
   updateRunStatus(id: string, status: RunStatus): void {
@@ -679,6 +689,10 @@ export class Repositories {
       status: String(row.status) as RunStatus,
       autoApprovePlan: Number(row.auto_approve_plan) === 1,
       autoMerge: Number(row.auto_merge) === 1,
+      conversationId:
+        row.conversation_id === null || row.conversation_id === undefined
+          ? null
+          : String(row.conversation_id),
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at)
     }
@@ -712,6 +726,7 @@ export class Repositories {
     model?: string | null
     reasoningEffort?: ReasoningEffort
     status?: TaskStatus
+    conversationId?: string | null
   }): TaskRecord {
     const id = newId('task')
     const now = Date.now()
@@ -719,8 +734,8 @@ export class Repositories {
       `INSERT INTO tasks (
         id, run_id, title, description, scope_paths_json, acceptance_criteria_json,
         cli_type, model, reasoning_effort, status, worktree_path, branch_name, assigned_account_id, current_session_id,
-        handoff_count, error_message, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, NULL, ?, ?)`,
+        handoff_count, error_message, conversation_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, NULL, ?, ?, ?)`,
       [
         id,
         input.runId,
@@ -732,6 +747,7 @@ export class Repositories {
         input.model ?? null,
         input.reasoningEffort ?? 'medium',
         input.status ?? 'queued',
+        input.conversationId ?? null,
         now,
         now
       ]
@@ -755,6 +771,7 @@ export class Repositories {
       currentSessionId: string | null
       handoffCount: number
       errorMessage: string | null
+      conversationId: string | null
     }>
   ): TaskRecord {
     const existing = this.getTask(id)
@@ -763,7 +780,7 @@ export class Repositories {
       `UPDATE tasks SET
         title = ?, description = ?, scope_paths_json = ?, acceptance_criteria_json = ?,
         cli_type = ?, model = ?, status = ?, worktree_path = ?, branch_name = ?, assigned_account_id = ?,
-        current_session_id = ?, handoff_count = ?, error_message = ?, updated_at = ?
+        current_session_id = ?, handoff_count = ?, error_message = ?, conversation_id = ?, updated_at = ?
       WHERE id = ?`,
       [
         patch.title ?? existing.title,
@@ -781,6 +798,9 @@ export class Repositories {
         patch.currentSessionId !== undefined ? patch.currentSessionId : existing.currentSessionId,
         patch.handoffCount ?? existing.handoffCount,
         patch.errorMessage !== undefined ? patch.errorMessage : existing.errorMessage,
+        patch.conversationId !== undefined
+          ? patch.conversationId
+          : existing.conversationId ?? null,
         Date.now(),
         id
       ]
@@ -812,6 +832,10 @@ export class Repositories {
         row.current_session_id === null ? null : String(row.current_session_id),
       handoffCount: Number(row.handoff_count),
       errorMessage: row.error_message === null ? null : String(row.error_message),
+      conversationId:
+        row.conversation_id === null || row.conversation_id === undefined
+          ? null
+          : String(row.conversation_id),
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at)
     }

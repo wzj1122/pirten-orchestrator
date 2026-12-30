@@ -197,7 +197,7 @@ async function bootstrap(): Promise<void> {
 
   // Layer 2 idle-DSH auto-wake: only broadcast to renderer when no pirten_wait_for_workers call is waiting
   engine.onWorkerSettled((evt) => {
-    if (mcpServer.hasActiveWaiterFor(evt.taskId, evt.runId)) {
+    if (mcpServer.hasActiveWaiterFor(evt.taskId, evt.runId, evt.conversationId)) {
       return
     }
     for (const win of BrowserWindow.getAllWindows()) {
@@ -217,6 +217,18 @@ async function bootstrap(): Promise<void> {
     })
   )
   dshRef = dshRuntime
+  mcpServer.setConversationResolver((info) => dshRuntime.resolveDispatchConversation(info))
+  dshRuntime.onTaskAttributionChanged(() => {
+    broadcastState({
+      appVersion: getAppVersion(),
+      accounts: repos.listAccounts(accountPool.getActiveCounts()),
+      supervisorProfiles: repos.listSupervisorProfiles(),
+      runs: repos.listRuns(),
+      tasks: repos.listTasks(),
+      sessions: repos.listSessions(),
+      settings: repos.getSettings()
+    })
+  })
   dshRuntime.onStatusChange((state) => {
     appLog(
       state.status === 'error' ? 'ERROR' : 'INFO',

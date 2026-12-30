@@ -33,6 +33,7 @@ import {
   History,
   ListChecks,
   Loader2,
+  MessageSquare,
   Minimize2,
   PanelRightClose,
   PanelRightOpen,
@@ -618,14 +619,40 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
   // Native DSH SDK chat state
   const [conversations, setConversations] = useState<DshConversation[]>([])
+  const conversationsRef = useRef<DshConversation[]>([])
+  conversationsRef.current = conversations
   const [activeConvId, setActiveConvId] = useState<string | null>(null)
   const activeConvIdRef = useRef<string | null>(null)
   activeConvIdRef.current = activeConvId
+  const [openTabIds, setOpenTabIds] = useState<string[]>([])
+  const [unreadConvIds, setUnreadConvIds] = useState<Set<string>>(() => new Set())
   const [messages, setMessages] = useState<DshMessageItem[]>([])
-  const [composerText, setComposerText] = useState('')
-  const [attachments, setAttachments] = useState<string[]>([])
-  const [sending, setSending] = useState(false)
-  const [aborting, setAborting] = useState(false)
+  const [draftByConv, setDraftByConv] = useState<Record<string, string>>({})
+  const [attachmentsByConv, setAttachmentsByConv] = useState<Record<string, string[]>>({})
+  const [sendingByConv, setSendingByConv] = useState<Record<string, boolean>>({})
+  const [abortingByConv, setAbortingByConv] = useState<Record<string, boolean>>({})
+  const draftKey = activeConvId ?? '__new__'
+  const composerText = draftByConv[draftKey] ?? ''
+  const attachments = attachmentsByConv[draftKey] ?? []
+  const sending = Boolean(activeConvId && sendingByConv[activeConvId])
+  const aborting = Boolean(activeConvId && abortingByConv[activeConvId])
+  const setComposerText = (val: string | ((prev: string) => string)) => {
+    const key = activeConvIdRef.current ?? '__new__'
+    setDraftByConv((prev) => {
+      const current = prev[key] ?? ''
+      const next = typeof val === 'function' ? val(current) : val
+      return { ...prev, [key]: next }
+    })
+  }
+  const setAttachments = (val: string[] | ((prev: string[]) => string[])) => {
+    const key = activeConvIdRef.current ?? '__new__'
+    setAttachmentsByConv((prev) => {
+      const current = prev[key] ?? []
+      const next = typeof val === 'function' ? val(current) : val
+      return { ...prev, [key]: next }
+    })
+  }
+  const [taskScope, setTaskScope] = useState<'all' | 'current'>('all')
   const [queuedByConv, setQueuedByConv] = useState<
     Record<string, Array<{ id: string; text: string; filePaths: string[] }>>
   >({})
@@ -703,6 +730,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     setConversations(list)
     if (selectFirstIfEmpty && !activeConvIdRef.current && list.length > 0) {
       setActiveConvId(list[0].id)
+      setOpenTabIds((prev) => (prev.includes(list[0].id) ? prev : [...prev, list[0].id]))
     }
   }
 
@@ -711,7 +739,17 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     void refreshConversations(true)
     const offStatus = window.pirtenApi.onDshStatus((next) => setDshState(next))
     const offStream = window.pirtenApi.onDshStream((evt) => {
-      if (evt.conversationId !== activeConvIdRef.current) return
+      if (evt.conversationId !== activeConvIdRef.current) {
+        if (evt.kind === 'done' || evt.kind === 'error') {
+          setUnreadConvIds((prev) => {
+            if (prev.has(evt.conversationId)) return prev
+            const next = new Set(prev)
+            next.add(evt.conversationId)
+            return next
+          })
+        }
+        return
+      }
       if (evt.kind === 'system') {
         if (evt.modelLabel) {
           setConversations((prev) =>
@@ -798,7 +836,23 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       setMessages([])
       return
     }
-    void window.pirtenApi.dshGetMessages(activeConvId).then(setMessages).catch(() => {})
+    setOpenTabIds((prev) => (prev.includes(activeConvId) ? prev : [...prev, activeConvId]))
+    setUnreadConvIds((prev) => {
+      if (!prev.has(activeConvId)) return prev
+      const next = new Set(prev)
+      next.delete(activeConvId)
+      return next
+    })
+    let cancelled = false
+    void window.pirtenApi
+      .dshGetMessages(activeConvId)
+      .then((loaded) => {
+        if (!cancelled) setMessages(loaded)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
   }, [activeConvId])
 
   const lastMsgContentLen = messages.length > 0 ? messages[messages.length - 1].content.length : 0
@@ -832,31 +886,61 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     })
   }, [messages])
 
-  // Layer 2 idle-DSH auto-wake via native JSON-RPC (no webview DOM hacking!)
+  // Layer 2 idle-DSH auto-wake via native JSON-RPC, routed to each task's originating conversation
   useEffect(() => {
     const flushWakeEvents = async () => {
       wakeTimerRef.current = null
       const batch = pendingWakeEventsRef.current.splice(0)
       if (batch.length === 0 || !autoWakeRef.current) return
-      let targetConvId = activeConvIdRef.current
-      if (!targetConvId) {
-        const created = await window.pirtenApi.dshCreateConversation('子任务自动通知')
-        targetConvId = created.id
-        setActiveConvId(created.id)
-        void refreshConversations()
+
+      const groups = new Map<string, WorkerSettledEvent[]>()
+      let fallbackConvId: string | null = null
+      for (const evt of batch) {
+        const knownConv =
+          evt.conversationId && conversationsRef.current.some((c) => c.id === evt.conversationId)
+            ? evt.conversationId
+            : null
+        let targetConvId = knownConv ?? activeConvIdRef.current ?? fallbackConvId
+        if (!targetConvId) {
+          const created = await window.pirtenApi.dshCreateConversation('子任务自动通知')
+          targetConvId = created.id
+          fallbackConvId = created.id
+          setActiveConvId(created.id)
+          setOpenTabIds((prev) => (prev.includes(created.id) ? prev : [...prev, created.id]))
+          void refreshConversations()
+        }
+        const list = groups.get(targetConvId) ?? []
+        list.push(evt)
+        groups.set(targetConvId, list)
       }
-      const lines = batch.map((evt) => {
-        const gateText = evt.qualityGateReady
-          ? '门禁已达'
-          : `门禁未达（用 ${evt.userTurns}/${MIN_USER_TURNS} · 助 ${evt.assistantAndToolTurns}/${MIN_SAFE_ASSISTANT_TURNS}）`
-        const errSuffix = evt.errorMessage ? `，错误：${evt.errorMessage.slice(0, 120)}` : ''
-        return `- ${evt.taskId}（${evt.title}）：状态 ${evt.status}，用户 ${evt.userTurns}/${MIN_USER_TURNS} · 助手 ${evt.assistantAndToolTurns}（${gateText}）${errSuffix}`
-      })
-      const prompt = `[Pirten 自动通知] 以下子任务已结束，请立即检查 Diff / 状态并处理：\n${lines.join('\n')}`
-      const res = await window.pirtenApi.dshSendQuery({ conversationId: targetConvId, text: prompt })
-      if (res.ok) {
-        setMessages((prev) => [...prev, res.userMessage])
-        message.info(`已自动唤醒调度模型（${batch.length} 个子任务已结束）。`)
+
+      for (const [targetConvId, group] of groups.entries()) {
+        const lines = group.map((evt) => {
+          const gateText = evt.qualityGateReady
+            ? '门禁已达'
+            : `门禁未达（用 ${evt.userTurns}/${MIN_USER_TURNS} · 助 ${evt.assistantAndToolTurns}/${MIN_SAFE_ASSISTANT_TURNS}）`
+          const errSuffix = evt.errorMessage ? `，错误：${evt.errorMessage.slice(0, 120)}` : ''
+          return `- ${evt.taskId}（${evt.title}）：状态 ${evt.status}，用户 ${evt.userTurns}/${MIN_USER_TURNS} · 助手 ${evt.assistantAndToolTurns}（${gateText}）${errSuffix}`
+        })
+        const prompt = `[Pirten 自动通知] 以下子任务已结束，请立即检查 Diff / 状态并处理：\n${lines.join('\n')}`
+        const res = await window.pirtenApi.dshSendQuery({ conversationId: targetConvId, text: prompt })
+        if (res.ok) {
+          const convTitle =
+            conversationsRef.current.find((c) => c.id === targetConvId)?.title ?? '对应对话'
+          if (targetConvId === activeConvIdRef.current) {
+            setMessages((prev) =>
+              prev.some((m) => m.id === res.userMessage.id) ? prev : [...prev, res.userMessage]
+            )
+          } else {
+            setOpenTabIds((prev) => (prev.includes(targetConvId) ? prev : [...prev, targetConvId]))
+            setUnreadConvIds((prev) => {
+              const next = new Set(prev)
+              next.add(targetConvId)
+              return next
+            })
+          }
+          message.info(`已自动唤醒对话「${convTitle}」（${group.length} 个子任务已结束）。`)
+        }
       }
     }
 
@@ -904,9 +988,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     }
   }, [inspectEvents.length, inspectTaskId, inspectViewMode])
 
+  const convById = useMemo(() => {
+    const map = new Map<string, DshConversation>()
+    for (const c of conversations) map.set(c.id, c)
+    return map
+  }, [conversations])
+
   const activeConv = useMemo(
-    () => conversations.find((c) => c.id === activeConvId) ?? null,
-    [conversations, activeConvId]
+    () => (activeConvId ? convById.get(activeConvId) ?? null : null),
+    [convById, activeConvId]
   )
   const defaultProfile = useMemo(
     () => supervisorProfiles.find((p) => p.isDefault) ?? supervisorProfiles[0] ?? null,
@@ -937,7 +1027,47 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     return { activeTasks: active, archivedTasks: archived }
   }, [tasks])
 
-  const visibleTasks = taskTab === 'active' ? activeTasks : archivedTasks
+  const activeTaskCountByConv = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const t of activeTasks) {
+      if (!t.conversationId) continue
+      map.set(t.conversationId, (map.get(t.conversationId) ?? 0) + 1)
+    }
+    return map
+  }, [activeTasks])
+
+  const runningConvIdSet = useMemo(
+    () => new Set(dshState.runningConversationIds ?? []),
+    [dshState.runningConversationIds]
+  )
+
+  const displayedTabIds = useMemo(() => {
+    const seen = new Set<string>()
+    const result: string[] = []
+    const push = (id: string | null | undefined) => {
+      if (!id || seen.has(id) || !convById.has(id)) return
+      seen.add(id)
+      result.push(id)
+    }
+    for (const id of openTabIds) push(id)
+    for (const id of dshState.runningConversationIds ?? []) push(id)
+    for (const id of activeTaskCountByConv.keys()) push(id)
+    push(activeConvId)
+    return result
+  }, [openTabIds, dshState.runningConversationIds, activeTaskCountByConv, activeConvId, convById])
+
+  const tabTasks = taskTab === 'active' ? activeTasks : archivedTasks
+  const currentConvTabTaskCount = useMemo(
+    () => (activeConvId ? tabTasks.filter((t) => t.conversationId === activeConvId).length : 0),
+    [tabTasks, activeConvId]
+  )
+  const visibleTasks = useMemo(
+    () =>
+      taskScope === 'current' && activeConvId
+        ? tabTasks.filter((t) => t.conversationId === activeConvId)
+        : tabTasks,
+    [tabTasks, taskScope, activeConvId]
+  )
   const inspectTask = useMemo(
     () => (inspectTaskId ? tasks.find((t) => t.id === inspectTaskId) ?? null : null),
     [inspectTaskId, tasks]
@@ -950,12 +1080,71 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     : null
   const timelineBlocks = useMemo(() => buildTimelineBlocks(inspectEvents), [inspectEvents])
 
+  const handleSelectConversation = (convId: string) => {
+    setActiveConvId(convId)
+    setOpenTabIds((prev) => (prev.includes(convId) ? prev : [...prev, convId]))
+    setUnreadConvIds((prev) => {
+      if (!prev.has(convId)) return prev
+      const next = new Set(prev)
+      next.delete(convId)
+      return next
+    })
+  }
+
+  const handleCloseTab = (convId: string) => {
+    if (runningConvIdSet.has(convId)) return
+    const nextTabs = displayedTabIds.filter((id) => id !== convId)
+    setOpenTabIds((prev) => prev.filter((id) => id !== convId))
+    if (activeConvId === convId) {
+      setActiveConvId(nextTabs[nextTabs.length - 1] ?? null)
+    }
+  }
+
+  const handleDeleteConversation = (conv: DshConversation) => {
+    const isRunning = runningConvIdSet.has(conv.id)
+    const activeCount = activeTaskCountByConv.get(conv.id) ?? 0
+    const performDelete = () => {
+      void window.pirtenApi.dshDeleteConversation(conv.id).then(() => {
+        setOpenTabIds((prev) => prev.filter((id) => id !== conv.id))
+        setUnreadConvIds((prev) => {
+          if (!prev.has(conv.id)) return prev
+          const next = new Set(prev)
+          next.delete(conv.id)
+          return next
+        })
+        if (activeConvId === conv.id) {
+          const fallback = displayedTabIds.find((id) => id !== conv.id) ?? null
+          setActiveConvId(fallback)
+        }
+        void refreshConversations()
+      })
+    }
+    if (isRunning || activeCount > 0) {
+      Modal.confirm({
+        title: '确认删除该对话？',
+        content: [
+          isRunning ? '该对话当前正在运行中。' : '',
+          activeCount > 0 ? `该对话关联了 ${activeCount} 个活跃子任务（删除后子任务记录会保留并标记为「原对话已删除」）。` : ''
+        ]
+          .filter(Boolean)
+          .join(' '),
+        okText: '确认删除',
+        okButtonProps: { danger: true },
+        cancelText: '取消',
+        onOk: performDelete
+      })
+      return
+    }
+    performDelete()
+  }
+
   const handleNewChat = async () => {
     const conv = await window.pirtenApi.dshCreateConversation('新对话')
     setActiveConvId(conv.id)
+    setOpenTabIds((prev) => (prev.includes(conv.id) ? prev : [...prev, conv.id]))
     setMessages([])
-    setComposerText('')
-    setAttachments([])
+    setDraftByConv((prev) => ({ ...prev, [conv.id]: '' }))
+    setAttachmentsByConv((prev) => ({ ...prev, [conv.id]: [] }))
     await refreshConversations()
   }
 
@@ -983,47 +1172,61 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const primaryResumesQueue =
     !isConvRunning && !sending && !aborting && composerEmpty && activeQueue.length > 0 && activeQueuePaused
 
-  const handleSend = async (overrideText?: string, overrideFilePaths?: string[]) => {
+  const handleSend = async (
+    overrideText?: string,
+    overrideFilePaths?: string[],
+    targetConvIdOverride?: string
+  ) => {
     const text = (overrideText ?? composerText).trim()
     const filePaths = overrideFilePaths ?? attachments
     if (!text && filePaths.length === 0) return
 
-    // DSH-style queue when current conversation is running (only for interactive user sends)
-    if (overrideText === undefined && isConvRunning && activeConvId) {
+    const targetId = targetConvIdOverride ?? activeConvId
+
+    // DSH-style queue when target conversation is running (only for interactive user sends)
+    if (overrideText === undefined && isConvRunning && targetId) {
       setQueuedByConv((prev) => ({
         ...prev,
-        [activeConvId]: [
-          ...(prev[activeConvId] ?? []),
+        [targetId]: [
+          ...(prev[targetId] ?? []),
           { id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text, filePaths: [...filePaths] }
         ]
       }))
-      setComposerText('')
-      setAttachments([])
+      setDraftByConv((prev) => ({ ...prev, [targetId]: '' }))
+      setAttachmentsByConv((prev) => ({ ...prev, [targetId]: [] }))
       message.info('已加入发送队列，当前轮次结束后自动发送。')
       return
     }
 
-    setSending(true)
+    let convId = targetId
+    if (!convId) {
+      const created = await window.pirtenApi.dshCreateConversation(text.slice(0, 32) || '新对话')
+      convId = created.id
+      setActiveConvId(created.id)
+      setOpenTabIds((prev) => (prev.includes(created.id) ? prev : [...prev, created.id]))
+      setDraftByConv((prev) => ({ ...prev, __new__: '' }))
+      setAttachmentsByConv((prev) => ({ ...prev, __new__: [] }))
+    }
+
+    setSendingByConv((prev) => ({ ...prev, [convId!]: true }))
     try {
-      let convId = activeConvId
-      if (!convId) {
-        const created = await window.pirtenApi.dshCreateConversation(text.slice(0, 32) || '新对话')
-        convId = created.id
-        setActiveConvId(created.id)
-      }
       const res = await window.pirtenApi.dshSendQuery({
         conversationId: convId,
         text,
         filePaths
       })
       if (overrideText === undefined) {
-        setComposerText('')
-        setAttachments([])
+        setDraftByConv((prev) => ({ ...prev, [convId!]: '' }))
+        setAttachmentsByConv((prev) => ({ ...prev, [convId!]: [] }))
         setQueuePausedByConv((prev) => (prev[convId!] ? { ...prev, [convId!]: false } : prev))
       }
-      setMessages((prev) => [...prev, res.userMessage])
-      followingTailRef.current = true
-      setFollowingTail(true)
+      if (activeConvIdRef.current === convId) {
+        setMessages((prev) =>
+          prev.some((m) => m.id === res.userMessage.id) ? prev : [...prev, res.userMessage]
+        )
+        followingTailRef.current = true
+        setFollowingTail(true)
+      }
       await refreshConversations()
       if (!res.ok && res.error) {
         message.error(res.error)
@@ -1031,7 +1234,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err))
     } finally {
-      setSending(false)
+      setSendingByConv((prev) => ({ ...prev, [convId!]: false }))
     }
   }
 
@@ -1039,7 +1242,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     if (!activeConvId || aborting) return
     const targetConvId = activeConvId
     const now = Date.now()
-    setAborting(true)
+    setAbortingByConv((prev) => ({ ...prev, [targetConvId]: true }))
 
     // Optimistically clear local running state & streaming messages so the Stop button
     // immediately turns back into Send (or Resume Queue) after a single click.
@@ -1050,13 +1253,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       ...prev,
       runningConversationIds: (prev.runningConversationIds ?? []).filter((id) => id !== targetConvId)
     }))
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.role === 'assistant' && m.status === 'streaming'
-          ? { ...m, status: 'done', completedAt: m.completedAt ?? now, stopReason: m.stopReason ?? 'aborted' }
-          : m
+    if (activeConvIdRef.current === targetConvId) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.role === 'assistant' && m.status === 'streaming'
+            ? { ...m, status: 'done', completedAt: m.completedAt ?? now, stopReason: m.stopReason ?? 'aborted' }
+            : m
+        )
       )
-    )
+    }
 
     try {
       const res = await window.pirtenApi.dshAbort(targetConvId)
@@ -1070,22 +1275,24 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err))
     } finally {
-      setAborting(false)
+      setAbortingByConv((prev) => ({ ...prev, [targetConvId]: false }))
     }
   }
 
-  // Automatically flush queued user messages when current conversation returns idle
+  // Automatically flush queued user messages for ANY idle conversation (foreground or background)
   useEffect(() => {
-    if (!activeConvId || isConvRunning || sending || aborting || activeQueuePaused) return
-    const queue = queuedByConv[activeConvId]
-    if (!queue || queue.length === 0) return
-    const [nextItem, ...rest] = queue
-    setQueuedByConv((prev) => ({
-      ...prev,
-      [activeConvId]: rest
-    }))
-    void handleSend(nextItem.text, nextItem.filePaths)
-  }, [activeConvId, isConvRunning, sending, aborting, activeQueuePaused, queuedByConv])
+    const runningSet = new Set(dshState.runningConversationIds ?? [])
+    for (const [cid, queue] of Object.entries(queuedByConv)) {
+      if (!queue || queue.length === 0) continue
+      if (runningSet.has(cid) || sendingByConv[cid] || abortingByConv[cid] || queuePausedByConv[cid]) {
+        continue
+      }
+      const [nextItem, ...rest] = queue
+      setQueuedByConv((prev) => ({ ...prev, [cid]: rest }))
+      void handleSend(nextItem.text, nextItem.filePaths, cid)
+      break
+    }
+  }, [dshState.runningConversationIds, sendingByConv, abortingByConv, queuePausedByConv, queuedByConv])
 
   const handlePickFiles = async () => {
     setPlusOpen(false)
@@ -1102,14 +1309,29 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   }
 
   const handleDshRestart = async () => {
-    setBusyDsh(true)
-    try {
-      const next = await window.pirtenApi.dshRestart()
-      setDshState(next)
-      message.info('正在重启原生 DSH SDK 引擎…')
-    } finally {
-      setBusyDsh(false)
+    const runningCount = dshState.runningConversationIds?.length ?? 0
+    const doRestart = async () => {
+      setBusyDsh(true)
+      try {
+        const next = await window.pirtenApi.dshRestart()
+        setDshState(next)
+        message.info('正在重启原生 DSH SDK 引擎…')
+      } finally {
+        setBusyDsh(false)
+      }
     }
+    if (runningCount > 0) {
+      Modal.confirm({
+        title: '确认重启 DSH 引擎？',
+        content: `当前有 ${runningCount} 个对话正在运行中，重启会中断它们当前的输出轮次。`,
+        okText: '确认重启',
+        okButtonProps: { danger: true },
+        cancelText: '取消',
+        onOk: doRestart
+      })
+      return
+    }
+    await doRestart()
   }
 
   const refreshInspectDiff = async (task: TaskRecord) => {
@@ -1321,6 +1543,60 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               </Space>
             </div>
           )}
+
+          {/* Multi-conversation tab bar */}
+          <div className="dsh-tab-bar">
+            {displayedTabIds.map((id) => {
+              const conv = convById.get(id)
+              if (!conv) return null
+              const isTabActive = id === activeConvId
+              const isTabRunning = runningConvIdSet.has(id)
+              const isTabUnread = unreadConvIds.has(id) && !isTabActive
+              const tabWorkerCount = activeTaskCountByConv.get(id) ?? 0
+              const canClose = !isTabRunning && displayedTabIds.length > 1
+              return (
+                <div
+                  key={id}
+                  className={`dsh-tab-item${isTabActive ? ' active' : ''}`}
+                  onClick={() => handleSelectConversation(id)}
+                  title={conv.title}
+                >
+                  {isTabRunning ? (
+                    <Loader2 size={11} className="spin-icon" color="#60a5fa" style={{ flexShrink: 0 }} />
+                  ) : isTabUnread ? (
+                    <span className="dsh-tab-unread" />
+                  ) : null}
+                  <span className="dsh-tab-title">{conv.title}</span>
+                  {tabWorkerCount > 0 && (
+                    <span className="dsh-tab-badge tabular">{tabWorkerCount}</span>
+                  )}
+                  {canClose && (
+                    <button
+                      type="button"
+                      className="dsh-tab-close"
+                      aria-label={`关闭标签 ${conv.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleCloseTab(id)
+                      }}
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+            <Tooltip title="新建并行对话">
+              <button
+                type="button"
+                className="dsh-tab-add"
+                aria-label="新建并行对话"
+                onClick={() => void handleNewChat()}
+              >
+                <Plus size={13} />
+              </button>
+            </Tooltip>
+          </div>
 
           {/* Active conversation header */}
           {activeConv && (
@@ -2021,11 +2297,25 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                       label: `${p.name} · ${p.model}`
                     }))}
                     onChange={(profileId) => {
-                      void window.pirtenApi.dshSwitchModel({ profileId }).then((next) => {
-                        setDshState(next)
-                        onRefresh()
-                        message.success('已切换工作台决策模型。')
-                      })
+                      const doSwitch = () => {
+                        void window.pirtenApi.dshSwitchModel({ profileId }).then((next) => {
+                          setDshState(next)
+                          onRefresh()
+                          message.success('已切换工作台决策模型。')
+                        })
+                      }
+                      const runningCount = dshState.runningConversationIds?.length ?? 0
+                      if (runningCount > 0) {
+                        Modal.confirm({
+                          title: '确认切换决策模型？',
+                          content: `切换模型需要重启 DSH 引擎，当前有 ${runningCount} 个对话正在运行中。`,
+                          okText: '确认切换',
+                          cancelText: '取消',
+                          onOk: doSwitch
+                        })
+                        return
+                      }
+                      doSwitch()
                     }}
                   />
                   {primaryStops ? (
@@ -2112,6 +2402,18 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   { value: 'archived', label: `归档 (${archivedTasks.length})` }
                 ]}
               />
+              {activeConvId && (
+                <Segmented
+                  block
+                  size="small"
+                  value={taskScope}
+                  onChange={(val) => setTaskScope(val as 'all' | 'current')}
+                  options={[
+                    { value: 'all', label: `全部对话 (${tabTasks.length})` },
+                    { value: 'current', label: `当前对话 (${currentConvTabTaskCount})` }
+                  ]}
+                />
+              )}
             </div>
 
             <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -2143,11 +2445,13 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   const gateOk = userTurns >= MIN_USER_TURNS && asstTurns >= MIN_SAFE_ASSISTANT_TURNS
                   const progressPct = Math.min(100, Math.round((asstTurns / Math.max(1, handoffTarget)) * 100))
                   const gatePct = Math.min(100, Math.round((MIN_SAFE_ASSISTANT_TURNS / Math.max(1, handoffTarget)) * 100))
+                  const ownerConv = task.conversationId ? convById.get(task.conversationId) ?? null : null
+                  const isCurrentConv = Boolean(task.conversationId && task.conversationId === activeConvId)
 
                   return (
                     <div
                       key={task.id}
-                      className={`worker-card${isRunning ? ' is-running' : ''}`}
+                      className={`worker-card${isRunning ? ' is-running' : ''}${isCurrentConv ? ' is-current-conv' : ''}`}
                       onClick={() => void openInspect(task)}
                     >
                       <div className="worker-card-header">
@@ -2161,6 +2465,27 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                           )}
                           {meta.label}
                         </Tag>
+                      </div>
+
+                      <div className="worker-meta-row" style={{ flexWrap: 'wrap' }}>
+                        {ownerConv ? (
+                          <button
+                            type="button"
+                            className={`worker-conv-link${isCurrentConv ? ' is-current' : ''}`}
+                            title={`跳转到所属对话：${ownerConv.title}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleSelectConversation(ownerConv.id)
+                            }}
+                          >
+                            <MessageSquare size={10} style={{ flexShrink: 0 }} />
+                            <span>{isCurrentConv ? '当前对话' : ownerConv.title}</span>
+                          </button>
+                        ) : (
+                          <span className="worker-conv-muted">
+                            {task.conversationId ? '原对话已删除' : '未关联对话'}
+                          </span>
+                        )}
                       </div>
 
                       <div className="worker-meta-row">
@@ -2266,46 +2591,54 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           <Empty description="暂无聊天记录" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {conversations.map((c) => (
-              <div
-                key={c.id}
-                className="worker-card"
-                style={{
-                  padding: '9px 12px',
-                  borderColor: c.id === activeConvId ? 'var(--accent-border)' : undefined,
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between'
-                }}
-                onClick={() => {
-                  setActiveConvId(c.id)
-                  setHistoryOpen(false)
-                }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {c.title}
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {new Date(c.updatedAt).toLocaleString('zh-CN')}
-                  </div>
-                </div>
-                <Button
-                  size="small"
-                  type="text"
-                  danger
-                  icon={<Trash2 size={12} />}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    void window.pirtenApi.dshDeleteConversation(c.id).then(() => {
-                      if (activeConvId === c.id) setActiveConvId(null)
-                      void refreshConversations()
-                    })
+            {conversations.map((c) => {
+              const isRowRunning = runningConvIdSet.has(c.id)
+              const isRowUnread = unreadConvIds.has(c.id) && c.id !== activeConvId
+              const rowWorkerCount = activeTaskCountByConv.get(c.id) ?? 0
+              return (
+                <div
+                  key={c.id}
+                  className="worker-card"
+                  style={{
+                    padding: '9px 12px',
+                    borderColor: c.id === activeConvId ? 'var(--accent-border)' : undefined,
+                    display: 'flex',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8
                   }}
-                />
-              </div>
-            ))}
+                  onClick={() => {
+                    handleSelectConversation(c.id)
+                    setHistoryOpen(false)
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {isRowUnread && <span className="dsh-tab-unread" />}
+                      <span style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {c.title}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, fontSize: 11, color: 'var(--text-muted)' }}>
+                      <span>{new Date(c.updatedAt).toLocaleString('zh-CN')}</span>
+                      {isRowRunning && <Tag color="processing" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>运行中</Tag>}
+                      {rowWorkerCount > 0 && <Tag color="purple" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>{rowWorkerCount} 个子任务</Tag>}
+                    </div>
+                  </div>
+                  <Button
+                    size="small"
+                    type="text"
+                    danger
+                    icon={<Trash2 size={12} />}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleDeleteConversation(c)
+                    }}
+                  />
+                </div>
+              )
+            })}
           </div>
         )}
       </Drawer>
@@ -2329,22 +2662,32 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             {searchResults.length === 0 ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无匹配聊天" />
             ) : (
-              searchResults.map((c) => (
-                <div
-                  key={c.id}
-                  className="worker-card"
-                  style={{ padding: '8px 12px' }}
-                  onClick={() => {
-                    setActiveConvId(c.id)
-                    setSearchOpen(false)
-                  }}
-                >
-                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>{c.title}</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {new Date(c.updatedAt).toLocaleString('zh-CN')}
+              searchResults.map((c) => {
+                const isRowRunning = runningConvIdSet.has(c.id)
+                const isRowUnread = unreadConvIds.has(c.id) && c.id !== activeConvId
+                const rowWorkerCount = activeTaskCountByConv.get(c.id) ?? 0
+                return (
+                  <div
+                    key={c.id}
+                    className="worker-card"
+                    style={{ padding: '8px 12px' }}
+                    onClick={() => {
+                      handleSelectConversation(c.id)
+                      setSearchOpen(false)
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {isRowUnread && <span className="dsh-tab-unread" />}
+                      <span style={{ fontSize: 12.5, fontWeight: 500 }}>{c.title}</span>
+                      {isRowRunning && <Tag color="processing" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>运行中</Tag>}
+                      {rowWorkerCount > 0 && <Tag color="purple" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>{rowWorkerCount} 个子任务</Tag>}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {new Date(c.updatedAt).toLocaleString('zh-CN')}
+                    </div>
                   </div>
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         </div>
@@ -2400,6 +2743,28 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 <span>CLI: <strong>{inspectTask.cliType}</strong></span>
                 {inspectAccount && <span>账号: <strong>{inspectAccount.name}</strong></span>}
                 {inspectAccount?.magpieProviderId && <Tag color="purple" style={{ margin: 0 }}>{inspectAccount.magpieProviderId}</Tag>}
+                {inspectTask.conversationId && convById.has(inspectTask.conversationId) ? (
+                  <Space size={4}>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      所属对话: <strong>{convById.get(inspectTask.conversationId)!.title}</strong>
+                    </span>
+                    <Button
+                      size="small"
+                      type="link"
+                      style={{ height: 18, paddingInline: 2, fontSize: 11.5 }}
+                      onClick={() => {
+                        handleSelectConversation(inspectTask.conversationId!)
+                        setInspectTaskId(null)
+                      }}
+                    >
+                      跳转对话
+                    </Button>
+                  </Space>
+                ) : (
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    {inspectTask.conversationId ? '所属对话：原对话已删除' : '所属对话：未关联'}
+                  </span>
+                )}
               </Space>
               <span className="mono" style={{ fontSize: 11 }}>
                 用户 {inspectSession?.userTurns ?? 0}/{MIN_USER_TURNS} · 助手 {inspectSession?.assistantAndToolTurns ?? 0}/{inspectAccount?.recommendedHandoffTurns ?? settings.handoffTurnThreshold} · 上下文 {formatTokensCompact(inspectSession?.inputTokens ?? 0)} · 输出 {formatTokensCompact(inspectSession?.outputTokens ?? 0)} ·{' '}

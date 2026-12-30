@@ -334,6 +334,7 @@ export interface OrchestrationRun {
   status: RunStatus
   autoApprovePlan: boolean
   autoMerge: boolean
+  conversationId?: string | null
   createdAt: number
   updatedAt: number
 }
@@ -355,6 +356,7 @@ export interface TaskRecord {
   currentSessionId: string | null
   handoffCount: number
   errorMessage: string | null
+  conversationId?: string | null
   createdAt: number
   updatedAt: number
 }
@@ -390,6 +392,7 @@ export interface SessionEvent {
 export interface WorkerSettledEvent {
   taskId: string
   runId: string
+  conversationId?: string | null
   title: string
   status: TaskStatus
   userTurns: number
@@ -729,6 +732,7 @@ export interface CreateManualTaskInput {
   cliType?: CliType
   workerModel?: string
   reasoningEffort?: ReasoningEffort
+  conversationId?: string | null
 }
 
 export interface DshRuntimeState {

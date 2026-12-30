@@ -273,19 +273,30 @@ export default function App() {
         <main className="content-pane">
           {!snapshot ? (
             <div style={{ margin: 'auto', color: 'var(--text-muted)' }}>正在启动工作台...</div>
-          ) : tab === 'workspace' ? (
-            <WorkspaceView
-              runs={snapshot.runs}
-              tasks={snapshot.tasks}
-              sessions={snapshot.sessions}
-              accounts={snapshot.accounts}
-              supervisorProfiles={snapshot.supervisorProfiles}
-              settings={snapshot.settings}
-              onRefresh={() => void window.pirtenApi.getSnapshot().then(setSnapshot)}
-              onOpenSettings={() => setTab('settings')}
-              onOpenOnboarding={() => setShowOnboarding(true)}
-            />
-          ) : tab === 'models' ? (
+          ) : (
+            <>
+              <div
+                style={{
+                  display: tab === 'workspace' ? 'flex' : 'none',
+                  flex: 1,
+                  minWidth: 0,
+                  height: '100%',
+                  overflow: 'hidden'
+                }}
+              >
+                <WorkspaceView
+                  runs={snapshot.runs}
+                  tasks={snapshot.tasks}
+                  sessions={snapshot.sessions}
+                  accounts={snapshot.accounts}
+                  supervisorProfiles={snapshot.supervisorProfiles}
+                  settings={snapshot.settings}
+                  onRefresh={() => void window.pirtenApi.getSnapshot().then(setSnapshot)}
+                  onOpenSettings={() => setTab('settings')}
+                  onOpenOnboarding={() => setShowOnboarding(true)}
+                />
+              </div>
+              {tab === 'models' ? (
             <ModelsView
               accounts={snapshot.accounts}
               settings={snapshot.settings}
@@ -327,6 +338,8 @@ export default function App() {
               onClearLogs={() => setInstallLogs('')}
               onOpenOnboarding={() => setShowOnboarding(true)}
             />
+          )}
+            </>
           )}
         </main>
       </div>
