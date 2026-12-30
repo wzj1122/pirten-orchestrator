@@ -326,7 +326,7 @@ export default function App() {
               settings={snapshot.settings}
               onRefresh={() => void window.pirtenApi.getSnapshot().then(setSnapshot)}
             />
-          ) : (
+          ) : tab === 'settings' ? (
             <SettingsView
               appVersion={snapshot.appVersion}
               settings={snapshot.settings}
@@ -338,7 +338,7 @@ export default function App() {
               onClearLogs={() => setInstallLogs('')}
               onOpenOnboarding={() => setShowOnboarding(true)}
             />
-          )}
+          ) : null}
             </>
           )}
         </main>

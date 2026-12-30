@@ -136,7 +136,7 @@ export interface PirtenApi {
   dshSyncModels(): Promise<DshRuntimeState>
   dshResetHome(): Promise<DshRuntimeState>
   dshListConversations(query?: string): Promise<DshConversation[]>
-  dshCreateConversation(title?: string): Promise<DshConversation>
+  dshCreateConversation(input?: string | { title?: string; workspaceDir?: string | null }): Promise<DshConversation>
   dshDeleteConversation(id: string): Promise<void>
   dshGetMessages(conversationId: string): Promise<DshMessageItem[]>
   dshSendQuery(input: {
@@ -246,7 +246,7 @@ const api: PirtenApi = {
   dshSyncModels: () => ipcRenderer.invoke(IPC.DSH_SYNC_MODELS),
   dshResetHome: () => ipcRenderer.invoke(IPC.DSH_RESET_HOME),
   dshListConversations: (query) => ipcRenderer.invoke(IPC.DSH_LIST_CONVERSATIONS, query),
-  dshCreateConversation: (title) => ipcRenderer.invoke(IPC.DSH_CREATE_CONVERSATION, title),
+  dshCreateConversation: (input) => ipcRenderer.invoke(IPC.DSH_CREATE_CONVERSATION, input),
   dshDeleteConversation: (id) => ipcRenderer.invoke(IPC.DSH_DELETE_CONVERSATION, id),
   dshGetMessages: (conversationId) => ipcRenderer.invoke(IPC.DSH_GET_MESSAGES, conversationId),
   dshSendQuery: (input) => ipcRenderer.invoke(IPC.DSH_SEND_QUERY, input),

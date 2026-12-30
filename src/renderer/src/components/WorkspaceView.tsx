@@ -27,7 +27,9 @@ import {
   ChevronUp,
   Copy,
   FilePlus,
+  Folder,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   GitMerge,
   History,
@@ -118,6 +120,24 @@ const PERMISSION_OPTIONS: Array<{ value: DshPermissionPreset; label: string }> =
 
 const ARCHIVE_AGE_MS = 12 * 60 * 60 * 1000
 const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
+
+function getFolderDisplayName(
+  dirPath: string | null | undefined,
+  defaultDir?: string
+): { key: string; name: string; fullPath: string } {
+  const effective = (dirPath ?? '').trim() || (defaultDir ?? '').trim()
+  if (!effective) {
+    return { key: '__unassigned__', name: '默认工作区', fullPath: '' }
+  }
+  const normalized = effective.replace(/\\/g, '/').replace(/\/+$/, '')
+  const segments = normalized.split('/').filter(Boolean)
+  const name = segments.length > 0 ? segments[segments.length - 1] : normalized
+  return {
+    key: normalized.toLowerCase(),
+    name,
+    fullPath: effective
+  }
+}
 
 function stripSystemReminders(text: string): string {
   return text.replace(SYSTEM_REMINDER_RE, '').trim()
@@ -666,6 +686,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const calendarDay = useCalendarDay()
   const [plusOpen, setPlusOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'active'>('all')
+  const [historyGroupMode, setHistoryGroupMode] = useState<'folder' | 'time'>('folder')
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set())
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<DshConversation[]>([])
@@ -1041,6 +1065,64 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     [dshState.runningConversationIds]
   )
 
+  const filteredHistoryConvs = useMemo(() => {
+    const q = historySearch.trim().toLowerCase()
+    return [...conversations]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .filter((c) => {
+        if (historyFilter === 'active') {
+          const isRunning = runningConvIdSet.has(c.id)
+          const workerCount = activeTaskCountByConv.get(c.id) ?? 0
+          if (!isRunning && workerCount === 0) return false
+        }
+        if (!q) return true
+        const folder = getFolderDisplayName(c.workspaceDir, settings.defaultWorkspaceDir)
+        return (
+          c.title.toLowerCase().includes(q) ||
+          folder.name.toLowerCase().includes(q) ||
+          folder.fullPath.toLowerCase().includes(q)
+        )
+      })
+  }, [conversations, historyFilter, historySearch, runningConvIdSet, activeTaskCountByConv, settings.defaultWorkspaceDir])
+
+  const folderGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string
+        name: string
+        fullPath: string
+        items: DshConversation[]
+        latestAt: number
+        runningCount: number
+        workerCount: number
+      }
+    >()
+    for (const c of filteredHistoryConvs) {
+      const folder = getFolderDisplayName(c.workspaceDir, settings.defaultWorkspaceDir)
+      const isRunning = runningConvIdSet.has(c.id)
+      const workerCount = activeTaskCountByConv.get(c.id) ?? 0
+      let group = map.get(folder.key)
+      if (!group) {
+        group = {
+          key: folder.key,
+          name: folder.name,
+          fullPath: folder.fullPath,
+          items: [],
+          latestAt: 0,
+          runningCount: 0,
+          workerCount: 0
+        }
+        map.set(folder.key, group)
+      }
+      group.items.push(c)
+      if (c.updatedAt > group.latestAt) group.latestAt = c.updatedAt
+      if (isRunning) group.runningCount += 1
+      group.workerCount += workerCount
+    }
+    return Array.from(map.values()).sort((a, b) => b.latestAt - a.latestAt)
+  }, [filteredHistoryConvs, runningConvIdSet, activeTaskCountByConv, settings.defaultWorkspaceDir])
+
   const displayedTabIds = useMemo(() => {
     const seen = new Set<string>()
     const result: string[] = []
@@ -1138,14 +1220,32 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     performDelete()
   }
 
-  const handleNewChat = async () => {
-    const conv = await window.pirtenApi.dshCreateConversation('新对话')
+  const handleNewChat = async (workspaceDir?: string | null) => {
+    const normalizedDir = (workspaceDir ?? '').trim()
+    const conv = await window.pirtenApi.dshCreateConversation(
+      normalizedDir ? { title: '新对话', workspaceDir: normalizedDir } : '新对话'
+    )
     setActiveConvId(conv.id)
     setOpenTabIds((prev) => (prev.includes(conv.id) ? prev : [...prev, conv.id]))
     setMessages([])
     setDraftByConv((prev) => ({ ...prev, [conv.id]: '' }))
     setAttachmentsByConv((prev) => ({ ...prev, [conv.id]: [] }))
     await refreshConversations()
+  }
+
+  const handleMoveConversationFolder = async (conv: DshConversation) => {
+    const dir = await window.pirtenApi.pickDirectory()
+    if (!dir) return
+    try {
+      const updated = await window.pirtenApi.dshSetWorkspace({
+        conversationId: conv.id,
+        workspaceDir: dir
+      })
+      setConversations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
+      message.success(`已移至文件夹：${getFolderDisplayName(updated.workspaceDir).name}`)
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    }
   }
 
   const isConvRunning = useMemo(() => {
@@ -1544,92 +1644,69 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             </div>
           )}
 
-          {/* Multi-conversation tab bar */}
+          {/* Multi-conversation tab bar + active workspace/model controls */}
           <div className="dsh-tab-bar">
-            {displayedTabIds.map((id) => {
-              const conv = convById.get(id)
-              if (!conv) return null
-              const isTabActive = id === activeConvId
-              const isTabRunning = runningConvIdSet.has(id)
-              const isTabUnread = unreadConvIds.has(id) && !isTabActive
-              const tabWorkerCount = activeTaskCountByConv.get(id) ?? 0
-              const canClose = !isTabRunning && displayedTabIds.length > 1
-              return (
-                <div
-                  key={id}
-                  className={`dsh-tab-item${isTabActive ? ' active' : ''}`}
-                  onClick={() => handleSelectConversation(id)}
-                  title={conv.title}
+            <div className="dsh-tab-strip">
+              {displayedTabIds.map((id) => {
+                const conv = convById.get(id)
+                if (!conv) return null
+                const isTabActive = id === activeConvId
+                const isTabRunning = runningConvIdSet.has(id)
+                const isTabUnread = unreadConvIds.has(id) && !isTabActive
+                const tabWorkerCount = activeTaskCountByConv.get(id) ?? 0
+                const canClose = !isTabRunning && displayedTabIds.length > 1
+                return (
+                  <div
+                    key={id}
+                    className={`dsh-tab-item${isTabActive ? ' active' : ''}`}
+                    onClick={() => handleSelectConversation(id)}
+                    title={conv.title}
+                  >
+                    {isTabRunning ? (
+                      <Loader2 size={11} className="spin-icon" color="#60a5fa" style={{ flexShrink: 0 }} />
+                    ) : isTabUnread ? (
+                      <span className="dsh-tab-unread" />
+                    ) : null}
+                    <span className="dsh-tab-title">{conv.title}</span>
+                    {tabWorkerCount > 0 && (
+                      <span className="dsh-tab-badge tabular">{tabWorkerCount}</span>
+                    )}
+                    {canClose && (
+                      <button
+                        type="button"
+                        className="dsh-tab-close"
+                        aria-label={`关闭标签 ${conv.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleCloseTab(id)
+                        }}
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+              <Tooltip title="新建并行对话">
+                <button
+                  type="button"
+                  className="dsh-tab-add"
+                  aria-label="新建并行对话"
+                  onClick={() => void handleNewChat()}
                 >
-                  {isTabRunning ? (
-                    <Loader2 size={11} className="spin-icon" color="#60a5fa" style={{ flexShrink: 0 }} />
-                  ) : isTabUnread ? (
-                    <span className="dsh-tab-unread" />
-                  ) : null}
-                  <span className="dsh-tab-title">{conv.title}</span>
-                  {tabWorkerCount > 0 && (
-                    <span className="dsh-tab-badge tabular">{tabWorkerCount}</span>
-                  )}
-                  {canClose && (
-                    <button
-                      type="button"
-                      className="dsh-tab-close"
-                      aria-label={`关闭标签 ${conv.title}`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        handleCloseTab(id)
-                      }}
-                    >
-                      <X size={11} />
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-            <Tooltip title="新建并行对话">
-              <button
-                type="button"
-                className="dsh-tab-add"
-                aria-label="新建并行对话"
-                onClick={() => void handleNewChat()}
-              >
-                <Plus size={13} />
-              </button>
-            </Tooltip>
-          </div>
+                  <Plus size={13} />
+                </button>
+              </Tooltip>
+            </div>
 
-          {/* Active conversation header */}
-          {activeConv && (
-            <div
-              style={{
-                padding: '7px 24px',
-                borderBottom: '1px solid var(--border-subtle)',
-                background: 'rgba(255,255,255,0.015)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                fontSize: 12
-              }}
-            >
-              <span
-                style={{
-                  fontWeight: 500,
-                  color: 'var(--text-secondary)',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis'
-                }}
-              >
-                {activeConv.title}
-              </span>
-              <Space size={6} style={{ flexShrink: 0 }}>
+            {activeConv && (
+              <div className="dsh-tab-meta">
                 <Tooltip title={`点击切换当前会话工作目录：${activeConv.workspaceDir || settings.defaultWorkspaceDir || '默认工作区'}`}>
                   <Button
                     size="small"
                     type="text"
                     icon={<FolderOpen size={12} />}
-                    style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 11.5 }}
+                    style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 11.5 }}
                     onClick={() => {
                       void window.pirtenApi.pickDirectory().then((dir) => {
                         if (!dir || !activeConvId) return
@@ -1661,9 +1738,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     {activeConv.modelLabel}
                   </Tag>
                 )}
-              </Space>
-            </div>
-          )}
+              </div>
+            )}
+          </div>
 
           {/* Native message stream */}
           <div className="dsh-chat-scroll-wrap">
@@ -2574,68 +2651,255 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         )}
       </div>
 
-      {/* All Conversations Drawer */}
+      {/* All Conversations Drawer (Codex Desktop-style folder grouping) */}
       <Drawer
         title="所有聊天"
         placement="left"
-        width={340}
+        width={380}
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
         extra={
-          <Button size="small" type="primary" icon={<Plus size={12} />} onClick={() => { setHistoryOpen(false); void handleNewChat() }}>
-            新建
-          </Button>
+          <Space size={6}>
+            <Tooltip title="选择项目文件夹并新建对话">
+              <Button
+                size="small"
+                icon={<FolderPlus size={12} />}
+                onClick={() => {
+                  void window.pirtenApi.pickDirectory().then((dir) => {
+                    if (!dir) return
+                    setHistoryOpen(false)
+                    void handleNewChat(dir)
+                  })
+                }}
+              >
+                新建项目
+              </Button>
+            </Tooltip>
+            <Button
+              size="small"
+              type="primary"
+              icon={<Plus size={12} />}
+              onClick={() => {
+                setHistoryOpen(false)
+                void handleNewChat(activeConv?.workspaceDir)
+              }}
+            >
+              新建
+            </Button>
+          </Space>
         }
       >
-        {conversations.length === 0 ? (
-          <Empty description="暂无聊天记录" />
+        <div className="conv-drawer-controls">
+          <Input
+            size="small"
+            allowClear
+            prefix={<Search size={12} style={{ color: 'var(--text-muted)' }} />}
+            placeholder="筛选文件夹或对话标题…"
+            value={historySearch}
+            onChange={(e) => setHistorySearch(e.target.value)}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Segmented
+              size="small"
+              value={historyGroupMode}
+              onChange={(val) => setHistoryGroupMode(val as 'folder' | 'time')}
+              options={[
+                { value: 'folder', label: '按文件夹' },
+                { value: 'time', label: '按时间' }
+              ]}
+            />
+            <Segmented
+              size="small"
+              value={historyFilter}
+              onChange={(val) => setHistoryFilter(val as 'all' | 'active')}
+              options={[
+                { value: 'all', label: `全部 (${conversations.length})` },
+                {
+                  value: 'active',
+                  label: `运行中 (${
+                    conversations.filter(
+                      (c) => runningConvIdSet.has(c.id) || (activeTaskCountByConv.get(c.id) ?? 0) > 0
+                    ).length
+                  })`
+                }
+              ]}
+            />
+          </div>
+        </div>
+
+        {filteredHistoryConvs.length === 0 ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={conversations.length === 0 ? '暂无聊天记录' : '没有匹配的对话'}
+          />
+        ) : historyGroupMode === 'folder' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {folderGroups.map((group) => {
+              const isCollapsed = collapsedFolders.has(group.key)
+              const toggleFolder = () => {
+                setCollapsedFolders((prev) => {
+                  const next = new Set(prev)
+                  if (next.has(group.key)) next.delete(group.key)
+                  else next.add(group.key)
+                  return next
+                })
+              }
+              return (
+                <div key={group.key} className="conv-folder-group">
+                  <div className="conv-folder-header" onClick={toggleFolder}>
+                    <div className="conv-folder-left">
+                      {isCollapsed ? (
+                        <ChevronRight size={13} style={{ flexShrink: 0, color: 'var(--text-muted)' }} />
+                      ) : (
+                        <ChevronDown size={13} style={{ flexShrink: 0, color: 'var(--text-muted)' }} />
+                      )}
+                      {isCollapsed ? (
+                        <Folder size={13} style={{ flexShrink: 0, color: '#94a3b8' }} />
+                      ) : (
+                        <FolderOpen size={13} style={{ flexShrink: 0, color: '#a5b4fc' }} />
+                      )}
+                      <Tooltip title={group.fullPath || '默认工作区'} placement="right">
+                        <span className="conv-folder-name">{group.name}</span>
+                      </Tooltip>
+                    </div>
+                    <div className="conv-folder-right" onClick={(e) => e.stopPropagation()}>
+                      {group.runningCount > 0 && <span className="dsh-tab-unread" style={{ background: '#60a5fa' }} />}
+                      {group.workerCount > 0 && (
+                        <span className="dsh-tab-badge tabular">{group.workerCount}</span>
+                      )}
+                      <span className="conv-folder-count tabular">{group.items.length}</span>
+                      <Tooltip title="在此文件夹新建对话">
+                        <button
+                          type="button"
+                          className="conv-folder-add"
+                          aria-label={`在 ${group.name} 新建对话`}
+                          onClick={() => {
+                            setHistoryOpen(false)
+                            void handleNewChat(group.fullPath || undefined)
+                          }}
+                        >
+                          <Plus size={12} />
+                        </button>
+                      </Tooltip>
+                    </div>
+                  </div>
+
+                  {!isCollapsed && (
+                    <div className="conv-folder-list">
+                      {group.items.map((c) => {
+                        const isRowActive = c.id === activeConvId
+                        const isRowRunning = runningConvIdSet.has(c.id)
+                        const isRowUnread = unreadConvIds.has(c.id) && !isRowActive
+                        const rowWorkerCount = activeTaskCountByConv.get(c.id) ?? 0
+                        return (
+                          <div
+                            key={c.id}
+                            className={`conv-tree-item${isRowActive ? ' active' : ''}`}
+                            onClick={() => {
+                              handleSelectConversation(c.id)
+                              setHistoryOpen(false)
+                            }}
+                          >
+                            <div className="conv-tree-main">
+                              <div className="conv-tree-title-row">
+                                {isRowRunning ? (
+                                  <Loader2 size={11} className="spin-icon" color="#60a5fa" style={{ flexShrink: 0 }} />
+                                ) : isRowUnread ? (
+                                  <span className="dsh-tab-unread" />
+                                ) : null}
+                                <span className="conv-tree-title">{c.title}</span>
+                              </div>
+                              <div className="conv-tree-meta">
+                                <span className="tabular">{formatMessageClock(c.updatedAt, calendarDay)}</span>
+                                {rowWorkerCount > 0 && (
+                                  <span className="dsh-tab-badge tabular">{rowWorkerCount} 子任务</span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="conv-tree-actions" onClick={(e) => e.stopPropagation()}>
+                              <Tooltip title="移至其他文件夹">
+                                <Button
+                                  size="small"
+                                  type="text"
+                                  icon={<FolderOpen size={11} />}
+                                  onClick={() => void handleMoveConversationFolder(c)}
+                                />
+                              </Tooltip>
+                              <Tooltip title="删除对话">
+                                <Button
+                                  size="small"
+                                  type="text"
+                                  danger
+                                  icon={<Trash2 size={11} />}
+                                  onClick={() => handleDeleteConversation(c)}
+                                />
+                              </Tooltip>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {conversations.map((c) => {
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {filteredHistoryConvs.map((c) => {
+              const folder = getFolderDisplayName(c.workspaceDir, settings.defaultWorkspaceDir)
+              const isRowActive = c.id === activeConvId
               const isRowRunning = runningConvIdSet.has(c.id)
-              const isRowUnread = unreadConvIds.has(c.id) && c.id !== activeConvId
+              const isRowUnread = unreadConvIds.has(c.id) && !isRowActive
               const rowWorkerCount = activeTaskCountByConv.get(c.id) ?? 0
               return (
                 <div
                   key={c.id}
-                  className="worker-card"
-                  style={{
-                    padding: '9px 12px',
-                    borderColor: c.id === activeConvId ? 'var(--accent-border)' : undefined,
-                    display: 'flex',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8
-                  }}
+                  className={`conv-tree-item${isRowActive ? ' active' : ''}`}
                   onClick={() => {
                     handleSelectConversation(c.id)
                     setHistoryOpen(false)
                   }}
                 >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {isRowUnread && <span className="dsh-tab-unread" />}
-                      <span style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {c.title}
-                      </span>
+                  <div className="conv-tree-main">
+                    <div className="conv-tree-title-row">
+                      {isRowRunning ? (
+                        <Loader2 size={11} className="spin-icon" color="#60a5fa" style={{ flexShrink: 0 }} />
+                      ) : isRowUnread ? (
+                        <span className="dsh-tab-unread" />
+                      ) : null}
+                      <span className="conv-tree-title">{c.title}</span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, fontSize: 11, color: 'var(--text-muted)' }}>
-                      <span>{new Date(c.updatedAt).toLocaleString('zh-CN')}</span>
-                      {isRowRunning && <Tag color="processing" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>运行中</Tag>}
-                      {rowWorkerCount > 0 && <Tag color="purple" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>{rowWorkerCount} 个子任务</Tag>}
+                    <div className="conv-tree-meta">
+                      <span className="conv-folder-tag">
+                        <Folder size={10} />
+                        <span>{folder.name}</span>
+                      </span>
+                      <span className="tabular">{formatMessageClock(c.updatedAt, calendarDay)}</span>
+                      {rowWorkerCount > 0 && (
+                        <span className="dsh-tab-badge tabular">{rowWorkerCount} 子任务</span>
+                      )}
                     </div>
                   </div>
-                  <Button
-                    size="small"
-                    type="text"
-                    danger
-                    icon={<Trash2 size={12} />}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleDeleteConversation(c)
-                    }}
-                  />
+                  <div className="conv-tree-actions" onClick={(e) => e.stopPropagation()}>
+                    <Tooltip title="移至其他文件夹">
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<FolderOpen size={11} />}
+                        onClick={() => void handleMoveConversationFolder(c)}
+                      />
+                    </Tooltip>
+                    <Tooltip title="删除对话">
+                      <Button
+                        size="small"
+                        type="text"
+                        danger
+                        icon={<Trash2 size={11} />}
+                        onClick={() => handleDeleteConversation(c)}
+                      />
+                    </Tooltip>
+                  </div>
                 </div>
               )
             })}
@@ -2663,6 +2927,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无匹配聊天" />
             ) : (
               searchResults.map((c) => {
+                const folder = getFolderDisplayName(c.workspaceDir, settings.defaultWorkspaceDir)
                 const isRowRunning = runningConvIdSet.has(c.id)
                 const isRowUnread = unreadConvIds.has(c.id) && c.id !== activeConvId
                 const rowWorkerCount = activeTaskCountByConv.get(c.id) ?? 0
@@ -2676,9 +2941,13 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                       setSearchOpen(false)
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       {isRowUnread && <span className="dsh-tab-unread" />}
                       <span style={{ fontSize: 12.5, fontWeight: 500 }}>{c.title}</span>
+                      <span className="conv-folder-tag">
+                        <Folder size={10} />
+                        <span>{folder.name}</span>
+                      </span>
                       {isRowRunning && <Tag color="processing" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>运行中</Tag>}
                       {rowWorkerCount > 0 && <Tag color="purple" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5 }}>{rowWorkerCount} 个子任务</Tag>}
                     </div>

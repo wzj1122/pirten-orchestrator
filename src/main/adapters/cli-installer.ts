@@ -312,11 +312,18 @@ export async function resolveDshCliBinary(): Promise<string | null> {
   } catch {
     // Fall through to common dir scan
   }
-  for (const dir of getCandidateBinDirs()) {
+  const binDirs = getCandidateBinDirs()
+  for (const dir of binDirs) {
     for (const name of names) {
       const fullPath = path.join(dir, name)
       if (isExecutableFile(fullPath)) return fullPath
     }
+  }
+  // Fallback for interrupted npm global updates where bin/dsh symlink was removed
+  // while lib/node_modules/@deepseek-ai/dsh/lib/bin.js is still intact.
+  for (const dir of binDirs) {
+    const pkgBin = path.resolve(dir, '..', 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+    if (isExecutableFile(pkgBin)) return pkgBin
   }
   return null
 }

@@ -688,8 +688,17 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     dshRuntime.importLegacySessions()
     return repos.listDshConversations(query)
   })
-  ipcMain.handle(IPC.DSH_CREATE_CONVERSATION, (_evt, title?: string) =>
-    repos.createDshConversation({ title })
+  ipcMain.handle(
+    IPC.DSH_CREATE_CONVERSATION,
+    (_evt, input?: string | { title?: string; workspaceDir?: string | null }) => {
+      if (typeof input === 'string' || input === undefined) {
+        return repos.createDshConversation({ title: input })
+      }
+      return repos.createDshConversation({
+        title: input.title,
+        workspaceDir: input.workspaceDir
+      })
+    }
   )
   ipcMain.handle(IPC.DSH_DELETE_CONVERSATION, (_evt, id: string) =>
     repos.deleteDshConversation(id)
