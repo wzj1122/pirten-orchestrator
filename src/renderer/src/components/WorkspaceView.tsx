@@ -91,6 +91,7 @@ interface WorkspaceViewProps {
   onRefresh: () => void
   onOpenSettings: () => void
   onOpenOnboarding?: () => void
+  onNavigateTab?: (tab: 'workspace' | 'accounts' | 'supervisor' | 'settings') => void
 }
 
 const TASK_STATUS_META: Record<TaskRecord['status'], { label: string; color: string }> = {
@@ -620,7 +621,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   supervisorProfiles,
   settings,
   onRefresh,
-  onOpenOnboarding
+  onOpenOnboarding,
+  onNavigateTab
 }) => {
   const [dshState, setDshState] = useState<DshRuntimeState>({
     status: 'stopped',
@@ -631,7 +633,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     error: null
   })
   const [drawerOpen, setDrawerOpen] = useState(true)
-  const [taskTab, setTaskTab] = useState<'active' | 'archived'>('active')
+  const [expandedConvTasks, setExpandedConvTasks] = useState<Set<string>>(() => new Set())
+  const [legacyTasksExpanded, setLegacyTasksExpanded] = useState(false)
+  const [setupBannerDismissed, setSetupBannerDismissed] = useState(false)
   const [busyDsh, setBusyDsh] = useState(false)
   const [autoWakeDsh, setAutoWakeDsh] = useState(true)
   const autoWakeRef = useRef(true)
@@ -672,7 +676,6 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       return { ...prev, [key]: next }
     })
   }
-  const [taskScope, setTaskScope] = useState<'all' | 'current'>('all')
   const [queuedByConv, setQueuedByConv] = useState<
     Record<string, Array<{ id: string; text: string; filePaths: string[] }>>
   >({})
@@ -1039,17 +1042,44 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     return map
   }, [accounts])
 
-  const { activeTasks, archivedTasks } = useMemo(() => {
+  const { activeTasks } = useMemo(() => {
     const nowMs = Date.now()
     const sorted = [...tasks].sort((a, b) => b.updatedAt - a.updatedAt)
     const active: TaskRecord[] = []
-    const archived: TaskRecord[] = []
     for (const t of sorted) {
       if (isActiveTask(t, nowMs)) active.push(t)
-      else archived.push(t)
     }
-    return { activeTasks: active, archivedTasks: archived }
+    return { activeTasks: active }
   }, [tasks])
+
+  const tasksByConvId = useMemo(() => {
+    const map = new Map<string, TaskRecord[]>()
+    const sorted = [...tasks].sort((a, b) => b.updatedAt - a.updatedAt)
+    for (const t of sorted) {
+      if (!t.conversationId) continue
+      const list = map.get(t.conversationId) ?? []
+      list.push(t)
+      map.set(t.conversationId, list)
+    }
+    return map
+  }, [tasks])
+
+  const orphanTasks = useMemo(
+    () =>
+      [...tasks]
+        .filter((t) => !t.conversationId || !convById.has(t.conversationId))
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [tasks, convById]
+  )
+
+  const toggleConvTasks = (convId: string) => {
+    setExpandedConvTasks((prev) => {
+      const next = new Set(prev)
+      if (next.has(convId)) next.delete(convId)
+      else next.add(convId)
+      return next
+    })
+  }
 
   const activeTaskCountByConv = useMemo(() => {
     const map = new Map<string, number>()
@@ -1138,18 +1168,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     return result
   }, [openTabIds, dshState.runningConversationIds, activeTaskCountByConv, activeConvId, convById])
 
-  const tabTasks = taskTab === 'active' ? activeTasks : archivedTasks
-  const currentConvTabTaskCount = useMemo(
-    () => (activeConvId ? tabTasks.filter((t) => t.conversationId === activeConvId).length : 0),
-    [tabTasks, activeConvId]
-  )
-  const visibleTasks = useMemo(
-    () =>
-      taskScope === 'current' && activeConvId
-        ? tabTasks.filter((t) => t.conversationId === activeConvId)
-        : tabTasks,
-    [tabTasks, taskScope, activeConvId]
-  )
+  const visibleTasks = activeTasks
   const inspectTask = useMemo(
     () => (inspectTaskId ? tasks.find((t) => t.id === inspectTaskId) ?? null : null),
     [inspectTaskId, tasks]
@@ -1221,10 +1240,17 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   }
 
   const handleNewChat = async (workspaceDir?: string | null) => {
-    const normalizedDir = (workspaceDir ?? '').trim()
+    const fallbackDir =
+      settings.rememberLastWorkspace !== false && settings.lastWorkspaceDir?.trim()
+        ? settings.lastWorkspaceDir.trim()
+        : ''
+    const normalizedDir = (workspaceDir ?? '').trim() || fallbackDir
     const conv = await window.pirtenApi.dshCreateConversation(
       normalizedDir ? { title: '新对话', workspaceDir: normalizedDir } : '新对话'
     )
+    if (normalizedDir && settings.rememberLastWorkspace !== false) {
+      void window.pirtenApi.updateSettings({ lastWorkspaceDir: normalizedDir })
+    }
     setActiveConvId(conv.id)
     setOpenTabIds((prev) => (prev.includes(conv.id) ? prev : [...prev, conv.id]))
     setMessages([])
@@ -1757,7 +1783,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               }}
             >
               {visibleMessages.length === 0 ? (
-                <div style={{ margin: 'auto', textAlign: 'center', maxWidth: 460 }}>
+                <div style={{ margin: 'auto', textAlign: 'center', maxWidth: 560, width: '100%' }}>
                   <Sparkles size={28} color="#818cf8" style={{ opacity: 0.9, marginBottom: 10 }} />
                   <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 6 }}>
                     Pirten 原生多 Agent 工作台
@@ -1765,6 +1791,75 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.65 }}>
                     直接描述你想开发的项目路径与目标，主调度引擎（DSH SDK）会自动拆解、派发给官方 Codex / Gemini CLI 并发执行，完工毫秒级唤醒验收与合并。
                   </div>
+
+                  {(accounts.length === 0 || supervisorProfiles.length === 0) && !setupBannerDismissed && (
+                    <div
+                      className="panel-surface"
+                      style={{
+                        marginTop: 18,
+                        textAlign: 'left',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                        padding: '14px 16px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <strong style={{ fontSize: 13.5 }}>快速上手清单（配齐即可开跑）</strong>
+                        <Button size="small" type="text" onClick={() => setSetupBannerDismissed(true)}>
+                          暂不提示
+                        </Button>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                          <Space size={8}>
+                            <CheckCircle2 size={15} color={accounts.length > 0 ? '#22c55e' : '#6b7280'} />
+                            <span style={{ fontSize: 12.5 }}>
+                              <strong>1. 接入 Pirten 账号池</strong>（免费写代码主力）
+                            </span>
+                          </Space>
+                          <Button
+                            size="small"
+                            type={accounts.length > 0 ? 'default' : 'primary'}
+                            onClick={() => onNavigateTab?.('accounts')}
+                          >
+                            {accounts.length > 0 ? `已接入 ${accounts.length} 个` : '去登录接入'}
+                          </Button>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                          <Space size={8}>
+                            <CheckCircle2 size={15} color={supervisorProfiles.length > 0 ? '#22c55e' : '#6b7280'} />
+                            <span style={{ fontSize: 12.5 }}>
+                              <strong>2. 配置调度 Agent</strong>（拆任务与验收大脑，自有模型或 Magpie）
+                            </span>
+                          </Space>
+                          <Button
+                            size="small"
+                            type={supervisorProfiles.length > 0 ? 'default' : 'primary'}
+                            onClick={() => onNavigateTab?.('supervisor')}
+                          >
+                            {supervisorProfiles.length > 0 ? `已配置 ${supervisorProfiles.length} 个` : '去配置模型'}
+                          </Button>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                          <Space size={8}>
+                            <CheckCircle2 size={15} color="#6b7280" />
+                            <span style={{ fontSize: 12.5 }}>
+                              <strong>3. 发出第一个开发目标</strong>
+                            </span>
+                          </Space>
+                          <Space size={6}>
+                            <Button
+                              size="small"
+                              onClick={() => setComposerText('帮我检查当前工作区目录结构并规划下一步开发任务。')}
+                            >
+                              填入示例
+                            </Button>
+                          </Space>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 visibleMessages.map((msg, msgIdx) => {
@@ -2464,33 +2559,13 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>子任务实时监控</span>
+                <span style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>
+                  子任务实时监控 ({activeTasks.length})
+                </span>
                 <span className="tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   ≥{MIN_USER_TURNS} 轮用户 / ≥{MIN_SAFE_ASSISTANT_TURNS} 轮助手
                 </span>
               </div>
-              <Segmented
-                block
-                size="small"
-                value={taskTab}
-                onChange={(val) => setTaskTab(val as 'active' | 'archived')}
-                options={[
-                  { value: 'active', label: `活跃 (${activeTasks.length})` },
-                  { value: 'archived', label: `归档 (${archivedTasks.length})` }
-                ]}
-              />
-              {activeConvId && (
-                <Segmented
-                  block
-                  size="small"
-                  value={taskScope}
-                  onChange={(val) => setTaskScope(val as 'all' | 'current')}
-                  options={[
-                    { value: 'all', label: `全部对话 (${tabTasks.length})` },
-                    { value: 'current', label: `当前对话 (${currentConvTabTaskCount})` }
-                  ]}
-                />
-              )}
             </div>
 
             <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -2499,9 +2574,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description={
                     <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      {taskTab === 'active'
-                        ? '当前暂无活跃子任务。在左侧下发开发目标即可自动派发并实时监控。'
-                        : '暂无历史归档任务。'}
+                      当前暂无活跃子任务。历史子任务可在左侧「所有聊天」对应对话下查看。
                     </span>
                   }
                 />
@@ -2791,50 +2864,97 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                         const isRowRunning = runningConvIdSet.has(c.id)
                         const isRowUnread = unreadConvIds.has(c.id) && !isRowActive
                         const rowWorkerCount = activeTaskCountByConv.get(c.id) ?? 0
+                        const convTasks = tasksByConvId.get(c.id) ?? []
+                        const isTasksExpanded = expandedConvTasks.has(c.id)
                         return (
-                          <div
-                            key={c.id}
-                            className={`conv-tree-item${isRowActive ? ' active' : ''}`}
-                            onClick={() => {
-                              handleSelectConversation(c.id)
-                              setHistoryOpen(false)
-                            }}
-                          >
-                            <div className="conv-tree-main">
-                              <div className="conv-tree-title-row">
-                                {isRowRunning ? (
-                                  <Loader2 size={11} className="spin-icon" color="#60a5fa" style={{ flexShrink: 0 }} />
-                                ) : isRowUnread ? (
-                                  <span className="dsh-tab-unread" />
-                                ) : null}
-                                <span className="conv-tree-title">{c.title}</span>
+                          <div key={c.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                            <div
+                              className={`conv-tree-item${isRowActive ? ' active' : ''}`}
+                              onClick={() => {
+                                handleSelectConversation(c.id)
+                                setHistoryOpen(false)
+                              }}
+                            >
+                              <div className="conv-tree-main">
+                                <div className="conv-tree-title-row">
+                                  {isRowRunning ? (
+                                    <Loader2 size={11} className="spin-icon" color="#60a5fa" style={{ flexShrink: 0 }} />
+                                  ) : isRowUnread ? (
+                                    <span className="dsh-tab-unread" />
+                                  ) : null}
+                                  <span className="conv-tree-title">{c.title}</span>
+                                </div>
+                                <div className="conv-tree-meta">
+                                  <span className="tabular">{formatMessageClock(c.updatedAt, calendarDay)}</span>
+                                  {convTasks.length > 0 && (
+                                    <button
+                                      type="button"
+                                      className="dsh-tab-badge tabular"
+                                      style={{
+                                        border: 'none',
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 2
+                                      }}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        toggleConvTasks(c.id)
+                                      }}
+                                    >
+                                      {isTasksExpanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+                                      {convTasks.length} 子任务{rowWorkerCount > 0 ? ` (${rowWorkerCount}活跃)` : ''}
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                              <div className="conv-tree-meta">
-                                <span className="tabular">{formatMessageClock(c.updatedAt, calendarDay)}</span>
-                                {rowWorkerCount > 0 && (
-                                  <span className="dsh-tab-badge tabular">{rowWorkerCount} 子任务</span>
-                                )}
+                              <div className="conv-tree-actions" onClick={(e) => e.stopPropagation()}>
+                                <Tooltip title="移至其他文件夹">
+                                  <Button
+                                    size="small"
+                                    type="text"
+                                    icon={<FolderOpen size={11} />}
+                                    onClick={() => void handleMoveConversationFolder(c)}
+                                  />
+                                </Tooltip>
+                                <Tooltip title="删除对话">
+                                  <Button
+                                    size="small"
+                                    type="text"
+                                    danger
+                                    icon={<Trash2 size={11} />}
+                                    onClick={() => handleDeleteConversation(c)}
+                                  />
+                                </Tooltip>
                               </div>
                             </div>
-                            <div className="conv-tree-actions" onClick={(e) => e.stopPropagation()}>
-                              <Tooltip title="移至其他文件夹">
-                                <Button
-                                  size="small"
-                                  type="text"
-                                  icon={<FolderOpen size={11} />}
-                                  onClick={() => void handleMoveConversationFolder(c)}
-                                />
-                              </Tooltip>
-                              <Tooltip title="删除对话">
-                                <Button
-                                  size="small"
-                                  type="text"
-                                  danger
-                                  icon={<Trash2 size={11} />}
-                                  onClick={() => handleDeleteConversation(c)}
-                                />
-                              </Tooltip>
-                            </div>
+                            {isTasksExpanded && convTasks.length > 0 && (
+                              <div className="conv-subtask-list">
+                                {convTasks.map((t) => {
+                                  const tMeta = TASK_STATUS_META[t.status]
+                                  const tSession = t.currentSessionId ? sessionById.get(t.currentSessionId) : undefined
+                                  return (
+                                    <button
+                                      key={t.id}
+                                      type="button"
+                                      className="conv-subtask-item"
+                                      onClick={() => {
+                                        setHistoryOpen(false)
+                                        void openInspect(t)
+                                      }}
+                                    >
+                                      <Tag color={tMeta.color} style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4 }}>
+                                        {tMeta.label}
+                                      </Tag>
+                                      <span className="conv-subtask-title">{t.title}</span>
+                                      <span className="tabular" style={{ fontSize: 10.5, color: 'var(--text-muted)', flexShrink: 0 }}>
+                                        {tSession?.userTurns ?? 0}/{tSession?.assistantAndToolTurns ?? 0}轮
+                                      </span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            )}
                           </div>
                         )
                       })}
@@ -2852,57 +2972,149 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               const isRowRunning = runningConvIdSet.has(c.id)
               const isRowUnread = unreadConvIds.has(c.id) && !isRowActive
               const rowWorkerCount = activeTaskCountByConv.get(c.id) ?? 0
+              const convTasks = tasksByConvId.get(c.id) ?? []
+              const isTasksExpanded = expandedConvTasks.has(c.id)
               return (
-                <div
-                  key={c.id}
-                  className={`conv-tree-item${isRowActive ? ' active' : ''}`}
-                  onClick={() => {
-                    handleSelectConversation(c.id)
-                    setHistoryOpen(false)
-                  }}
-                >
-                  <div className="conv-tree-main">
-                    <div className="conv-tree-title-row">
-                      {isRowRunning ? (
-                        <Loader2 size={11} className="spin-icon" color="#60a5fa" style={{ flexShrink: 0 }} />
-                      ) : isRowUnread ? (
-                        <span className="dsh-tab-unread" />
-                      ) : null}
-                      <span className="conv-tree-title">{c.title}</span>
+                <div key={c.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <div
+                    className={`conv-tree-item${isRowActive ? ' active' : ''}`}
+                    onClick={() => {
+                      handleSelectConversation(c.id)
+                      setHistoryOpen(false)
+                    }}
+                  >
+                    <div className="conv-tree-main">
+                      <div className="conv-tree-title-row">
+                        {isRowRunning ? (
+                          <Loader2 size={11} className="spin-icon" color="#60a5fa" style={{ flexShrink: 0 }} />
+                        ) : isRowUnread ? (
+                          <span className="dsh-tab-unread" />
+                        ) : null}
+                        <span className="conv-tree-title">{c.title}</span>
+                      </div>
+                      <div className="conv-tree-meta">
+                        <span className="conv-folder-tag">
+                          <Folder size={10} />
+                          <span>{folder.name}</span>
+                        </span>
+                        <span className="tabular">{formatMessageClock(c.updatedAt, calendarDay)}</span>
+                        {convTasks.length > 0 && (
+                          <button
+                            type="button"
+                            className="dsh-tab-badge tabular"
+                            style={{
+                              border: 'none',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 2
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              toggleConvTasks(c.id)
+                            }}
+                          >
+                            {isTasksExpanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+                            {convTasks.length} 子任务{rowWorkerCount > 0 ? ` (${rowWorkerCount}活跃)` : ''}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="conv-tree-meta">
-                      <span className="conv-folder-tag">
-                        <Folder size={10} />
-                        <span>{folder.name}</span>
-                      </span>
-                      <span className="tabular">{formatMessageClock(c.updatedAt, calendarDay)}</span>
-                      {rowWorkerCount > 0 && (
-                        <span className="dsh-tab-badge tabular">{rowWorkerCount} 子任务</span>
-                      )}
+                    <div className="conv-tree-actions" onClick={(e) => e.stopPropagation()}>
+                      <Tooltip title="移至其他文件夹">
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<FolderOpen size={11} />}
+                          onClick={() => void handleMoveConversationFolder(c)}
+                        />
+                      </Tooltip>
+                      <Tooltip title="删除对话">
+                        <Button
+                          size="small"
+                          type="text"
+                          danger
+                          icon={<Trash2 size={11} />}
+                          onClick={() => handleDeleteConversation(c)}
+                        />
+                      </Tooltip>
                     </div>
                   </div>
-                  <div className="conv-tree-actions" onClick={(e) => e.stopPropagation()}>
-                    <Tooltip title="移至其他文件夹">
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<FolderOpen size={11} />}
-                        onClick={() => void handleMoveConversationFolder(c)}
-                      />
-                    </Tooltip>
-                    <Tooltip title="删除对话">
-                      <Button
-                        size="small"
-                        type="text"
-                        danger
-                        icon={<Trash2 size={11} />}
-                        onClick={() => handleDeleteConversation(c)}
-                      />
-                    </Tooltip>
-                  </div>
+                  {isTasksExpanded && convTasks.length > 0 && (
+                    <div className="conv-subtask-list">
+                      {convTasks.map((t) => {
+                        const tMeta = TASK_STATUS_META[t.status]
+                        const tSession = t.currentSessionId ? sessionById.get(t.currentSessionId) : undefined
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className="conv-subtask-item"
+                            onClick={() => {
+                              setHistoryOpen(false)
+                              void openInspect(t)
+                            }}
+                          >
+                            <Tag color={tMeta.color} style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4 }}>
+                              {tMeta.label}
+                            </Tag>
+                            <span className="conv-subtask-title">{t.title}</span>
+                            <span className="tabular" style={{ fontSize: 10.5, color: 'var(--text-muted)', flexShrink: 0 }}>
+                              {tSession?.userTurns ?? 0}/{tSession?.assistantAndToolTurns ?? 0}轮
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
               )
             })}
+          </div>
+        )}
+
+        {orphanTasks.length > 0 && (
+          <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
+            <button
+              type="button"
+              className="conv-folder-header"
+              style={{ width: '100%', background: 'transparent', border: 'none', textAlign: 'left', padding: '4px 6px' }}
+              onClick={() => setLegacyTasksExpanded((v) => !v)}
+            >
+              <div className="conv-folder-left">
+                {legacyTasksExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <span className="conv-folder-name" style={{ fontSize: 12 }}>
+                  未关联对话的历史子任务 ({orphanTasks.length})
+                </span>
+              </div>
+            </button>
+            {legacyTasksExpanded && (
+              <div className="conv-subtask-list" style={{ marginTop: 6, marginLeft: 0 }}>
+                {orphanTasks.map((t) => {
+                  const tMeta = TASK_STATUS_META[t.status]
+                  const tSession = t.currentSessionId ? sessionById.get(t.currentSessionId) : undefined
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="conv-subtask-item"
+                      onClick={() => {
+                        setHistoryOpen(false)
+                        void openInspect(t)
+                      }}
+                    >
+                      <Tag color={tMeta.color} style={{ margin: 0, fontSize: 10, lineHeight: '15px', paddingInline: 4 }}>
+                        {tMeta.label}
+                      </Tag>
+                      <span className="conv-subtask-title">{t.title}</span>
+                      <span className="tabular" style={{ fontSize: 10.5, color: 'var(--text-muted)', flexShrink: 0 }}>
+                        {tSession?.userTurns ?? 0}/{tSession?.assistantAndToolTurns ?? 0}轮
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
       </Drawer>

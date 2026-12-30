@@ -8,6 +8,7 @@ import type {
   AppSnapshot,
   AutoSetupInput,
   AutoSetupResult,
+  BatchUpdateVendorInput,
   CliInstallLogEvent,
   CliInstallResult,
   CliUpdateInfo,
@@ -19,6 +20,8 @@ import type {
   CreateSupervisorInput,
   DirectLoginInput,
   DirectRegisterInput,
+  DiskCleanupResult,
+  DiskUsageReport,
   DshConversation,
   DshMessageItem,
   DshPermissionPreset,
@@ -46,6 +49,7 @@ import type {
   RunMessage,
   SendVerifyCodeInput,
   SessionEvent,
+  SupervisorModelHealth,
   SupervisorProfile,
   TaskRecord,
   UpdateAccountInput,
@@ -87,6 +91,9 @@ export interface PirtenApi {
   createSupervisor(input: CreateSupervisorInput): Promise<SupervisorProfile>
   updateSupervisor(input: UpdateSupervisorInput): Promise<SupervisorProfile>
   deleteSupervisor(id: string): Promise<void>
+  batchUpdateSupervisorVendor(input: BatchUpdateVendorInput): Promise<number>
+  getSupervisorHealth(): Promise<Record<string, SupervisorModelHealth>>
+  resetSupervisorCooldown(profileId: string): Promise<void>
   testSupervisor(id: string): Promise<ConnectionTestResult>
   fetchSupervisorModels(input: FetchModelsInput): Promise<FetchModelsResult>
   detectMagpie(): Promise<MagpieDetectionResult>
@@ -124,6 +131,11 @@ export interface PirtenApi {
   openReleaseUrl(url: string): Promise<boolean>
   openLink(href: string): Promise<{ ok: boolean; error?: string }>
   openLogsDir(): Promise<string>
+  openPath(targetPath: string): Promise<string>
+  getDiskUsage(): Promise<DiskUsageReport>
+  cleanupDisk(input: { cleanMergedWorktrees?: boolean; cleanOldLogs?: boolean }): Promise<DiskCleanupResult>
+  exportConfig(): Promise<{ ok: boolean; filePath?: string; error?: string }>
+  importConfig(): Promise<{ ok: boolean; importedProfiles: number; error?: string }>
   testMirrors(): Promise<MirrorSpeedTestResult>
   installCli(target: InstallTarget, options?: InstallOptions): Promise<CliInstallResult>
   runAutoSetup(input: AutoSetupInput): Promise<AutoSetupResult>
@@ -189,6 +201,9 @@ const api: PirtenApi = {
   createSupervisor: (input) => ipcRenderer.invoke(IPC.SUPERVISOR_CREATE, input),
   updateSupervisor: (input) => ipcRenderer.invoke(IPC.SUPERVISOR_UPDATE, input),
   deleteSupervisor: (id) => ipcRenderer.invoke(IPC.SUPERVISOR_DELETE, id),
+  batchUpdateSupervisorVendor: (input) => ipcRenderer.invoke(IPC.SUPERVISOR_BATCH_UPDATE_VENDOR, input),
+  getSupervisorHealth: () => ipcRenderer.invoke(IPC.SUPERVISOR_GET_HEALTH),
+  resetSupervisorCooldown: (profileId) => ipcRenderer.invoke(IPC.SUPERVISOR_RESET_COOLDOWN, profileId),
   testSupervisor: (id) => ipcRenderer.invoke(IPC.SUPERVISOR_TEST, id),
   fetchSupervisorModels: (input) => ipcRenderer.invoke(IPC.SUPERVISOR_FETCH_MODELS, input),
   detectMagpie: () => ipcRenderer.invoke(IPC.SUPERVISOR_DETECT_MAGPIE),
@@ -234,6 +249,11 @@ const api: PirtenApi = {
   openReleaseUrl: (url) => ipcRenderer.invoke(IPC.SYSTEM_OPEN_RELEASE_URL, url),
   openLink: (href) => ipcRenderer.invoke(IPC.SYSTEM_OPEN_LINK, href),
   openLogsDir: () => ipcRenderer.invoke(IPC.SYSTEM_OPEN_LOGS_DIR),
+  openPath: (targetPath) => ipcRenderer.invoke(IPC.SYSTEM_OPEN_PATH, targetPath),
+  getDiskUsage: () => ipcRenderer.invoke(IPC.SYSTEM_GET_DISK_USAGE),
+  cleanupDisk: (input) => ipcRenderer.invoke(IPC.SYSTEM_CLEANUP_DISK, input),
+  exportConfig: () => ipcRenderer.invoke(IPC.SYSTEM_EXPORT_CONFIG),
+  importConfig: () => ipcRenderer.invoke(IPC.SYSTEM_IMPORT_CONFIG),
   testMirrors: () => ipcRenderer.invoke(IPC.SYSTEM_TEST_MIRRORS),
   installCli: (target, options) => ipcRenderer.invoke(IPC.SYSTEM_INSTALL_CLI, target, options),
   runAutoSetup: (input) => ipcRenderer.invoke(IPC.SYSTEM_AUTO_SETUP, input),

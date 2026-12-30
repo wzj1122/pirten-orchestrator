@@ -17,6 +17,7 @@ import type {
   AccountRecord,
   AccountWithSecret,
   AppSettings,
+  BatchUpdateVendorInput,
   CliType,
   CreateAccountInput,
   CreateSupervisorInput,
@@ -79,6 +80,13 @@ function defaultSettings(): AppSettings {
     closeBehaviorPrompted: false,
     auxiliarySupervisorId: null,
     auxiliaryModel: null,
+    mainModelChain: [],
+    auxiliaryModelChain: [],
+    favoriteWorkspaces: [],
+    rememberLastWorkspace: true,
+    lastWorkspaceDir: '',
+    enableDesktopNotifications: true,
+    maxGlobalConcurrency: 0,
     autoRescueCoolingFailures: false
   }
 }
@@ -527,6 +535,11 @@ export class Repositories {
     if (isDefault) {
       this.db.raw.run('UPDATE supervisor_profiles SET is_default = 0')
     }
+    let resolvedKey = (input.apiKey ?? '').trim()
+    if (!resolvedKey && input.cloneKeyFromProfileId) {
+      const donor = this.getSupervisorWithSecret(input.cloneKeyFromProfileId)
+      if (donor) resolvedKey = donor.apiKey
+    }
     this.exec(
       `INSERT INTO supervisor_profiles (
         id, name, provider, base_url, api_key_encrypted, model, is_default, created_at
@@ -536,7 +549,7 @@ export class Repositories {
         input.name.trim(),
         input.provider,
         input.baseUrl.trim(),
-        this.secrets.encrypt((input.apiKey ?? '').trim()),
+        this.secrets.encrypt(resolvedKey),
         input.model.trim(),
         isDefault ? 1 : 0,
         now
@@ -544,6 +557,31 @@ export class Repositories {
     )
     const { apiKey: _omit, ...pub } = this.getSupervisorWithSecret(id)!
     return pub
+  }
+
+  batchUpdateSupervisorVendor(input: BatchUpdateVendorInput): number {
+    const normMatch = input.matchBaseUrl.trim().replace(/\/+$/, '').toLowerCase()
+    const rows = this.queryAll<Record<string, SqlValue>>('SELECT * FROM supervisor_profiles')
+    let updatedCount = 0
+    for (const row of rows) {
+      const rowProvider = String(row.provider) as SupervisorProvider
+      const rowBase = String(row.base_url).trim().replace(/\/+$/, '').toLowerCase()
+      if (rowProvider !== input.matchProvider || rowBase !== normMatch) continue
+      const existing = this.mapSupervisorWithSecret(row)
+      const nextProvider = input.provider ?? existing.provider
+      const nextBaseUrl = input.baseUrl !== undefined ? input.baseUrl.trim() : existing.baseUrl
+      const nextEncrypted =
+        input.apiKey !== undefined
+          ? this.secrets.encrypt(input.apiKey.trim())
+          : this.secrets.encrypt(existing.apiKey)
+      this.db.raw.run(
+        `UPDATE supervisor_profiles SET provider = ?, base_url = ?, api_key_encrypted = ? WHERE id = ?`,
+        [nextProvider, nextBaseUrl, nextEncrypted, existing.id]
+      )
+      updatedCount++
+    }
+    if (updatedCount > 0) this.db.persist()
+    return updatedCount
   }
 
   updateSupervisorProfile(input: UpdateSupervisorInput): SupervisorProfile {
@@ -576,6 +614,19 @@ export class Repositories {
 
   deleteSupervisorProfile(id: string): void {
     this.exec('DELETE FROM supervisor_profiles WHERE id = ?', [id])
+    const s = this.getSettings()
+    const nextMain = (s.mainModelChain ?? []).filter((pid) => pid !== id)
+    const nextAux = (s.auxiliaryModelChain ?? []).filter((pid) => pid !== id)
+    const patch: Partial<AppSettings> = {}
+    if ((s.mainModelChain ?? []).length !== nextMain.length) patch.mainModelChain = nextMain
+    if ((s.auxiliaryModelChain ?? []).length !== nextAux.length) patch.auxiliaryModelChain = nextAux
+    if (s.auxiliarySupervisorId === id) {
+      patch.auxiliarySupervisorId = null
+      patch.auxiliaryModel = null
+    }
+    if (Object.keys(patch).length > 0) {
+      this.updateSettings(patch)
+    }
   }
 
   private mapSupervisorPublic(row: Record<string, SqlValue>): SupervisorProfile {

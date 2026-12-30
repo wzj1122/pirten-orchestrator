@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Button, Checkbox, Modal, Radio, Space, message, notification } from 'antd'
-import { Bot, Cpu, KeyRound, MessageSquare, Settings, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { BookOpen, Bot, Cpu, KeyRound, MessageSquare, Settings, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { PIRTEN_HARD_MAX_INPUT_TOKENS, PIRTEN_HARD_MAX_TURNS } from '@shared/pirten-rules'
 import type {
   AppSnapshot,
@@ -14,6 +14,7 @@ import type {
   SessionEvent
 } from '@shared/types'
 import { AccountsView } from './components/AccountsView'
+import { GuideModal } from './components/GuideModal'
 import { ModelsView } from './components/ModelsView'
 import { OnboardingWizard } from './components/OnboardingWizard'
 import { QualityView } from './components/QualityView'
@@ -31,6 +32,7 @@ export default function App() {
   const [installingCli, setInstallingCli] = useState<InstallTarget | null>(null)
   const [installLogs, setInstallLogs] = useState('')
   const [showOnboarding, setShowOnboarding] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [onboardingChecked, setOnboardingChecked] = useState(false)
   const [closeModal, setCloseModal] = useState<CloseRequestEvent | null>(null)
   const [closeChoice, setCloseChoice] = useState<CloseBehavior>('minimize-to-tray')
@@ -252,6 +254,15 @@ export default function App() {
             <Settings size={16} /> 环境与设置
           </button>
 
+          <button
+            type="button"
+            className="nav-item"
+            style={{ marginTop: 6 }}
+            onClick={() => setGuideOpen(true)}
+          >
+            <BookOpen size={16} /> 使用指南
+          </button>
+
           {snapshot && (
             <div className="nav-footer">
               <div className="nav-guard-card">
@@ -294,6 +305,7 @@ export default function App() {
                   onRefresh={() => void window.pirtenApi.getSnapshot().then(setSnapshot)}
                   onOpenSettings={() => setTab('settings')}
                   onOpenOnboarding={() => setShowOnboarding(true)}
+                  onNavigateTab={(next) => setTab(next)}
                 />
               </div>
               {tab === 'models' ? (
@@ -344,6 +356,13 @@ export default function App() {
         </main>
       </div>
       )}
+
+      <GuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        onNavigateTab={(next) => setTab(next)}
+        onOpenOnboarding={() => setShowOnboarding(true)}
+      />
 
       <Modal
         open={Boolean(closeModal)}

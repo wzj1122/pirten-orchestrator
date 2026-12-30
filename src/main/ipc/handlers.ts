@@ -9,12 +9,15 @@ import type {
   AppUpdateProgress,
   AutoSetupInput,
   AutoSetupResult,
+  BatchUpdateVendorInput,
   CliInstallLogEvent,
   CreateAccountInput,
   CreateManualTaskInput,
   CreateSupervisorInput,
   DirectLoginInput,
   DirectRegisterInput,
+  DiskCleanupResult,
+  DiskUsageReport,
   DshPermissionPreset,
   DshRuntimeState,
   FetchModelsInput,
@@ -256,6 +259,18 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     broadcastState(buildSnapshot())
     void dshRuntime.syncModelsAndRestart()
     return profile
+  })
+  ipcMain.handle(IPC.SUPERVISOR_BATCH_UPDATE_VENDOR, (_evt, input: BatchUpdateVendorInput) => {
+    const count = repos.batchUpdateSupervisorVendor(input)
+    if (count > 0) {
+      broadcastState(buildSnapshot())
+      void dshRuntime.syncModelsAndRestart()
+    }
+    return count
+  })
+  ipcMain.handle(IPC.SUPERVISOR_GET_HEALTH, () => dshRuntime.getModelPool().getHealthSnapshot())
+  ipcMain.handle(IPC.SUPERVISOR_RESET_COOLDOWN, (_evt, profileId: string) => {
+    dshRuntime.getModelPool().resetCooldown(profileId)
   })
   ipcMain.handle(IPC.SUPERVISOR_UPDATE, (_evt, input: UpdateSupervisorInput) => {
     const profile = repos.updateSupervisorProfile(input)
@@ -636,12 +651,17 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     }
 
     let dshStarted = false
+    let dshInitializedOnly = false
     if (input.startDshAfterSetup !== false && dshPath) {
       log('dsh', `正在初始化隔离 DSH 工作区并挂载 pirten-mcp…\n`)
+      await dshRuntime.ensureCleanDshHome(true)
       const state = await dshRuntime.restart()
       dshStarted = state.status === 'running'
       if (dshStarted) {
         log('dsh', `[OK] 隔离 DSH 已就绪（MCP 端口 ${state.mcpPort ?? '-'}）。\n`)
+      } else if (state.error && state.error.includes('配置至少一个主决策模型')) {
+        dshInitializedOnly = true
+        log('dsh', `[INFO] 隔离 DSH 工作区与 pirten-mcp 已初始化，配置调度模型后将自动启动。\n`)
       } else {
         log('dsh', `[WARN] DSH 暂未完全启动：${state.error ?? state.status}\n`)
       }
@@ -660,7 +680,203 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       cliType: selectedCli,
       cliPath,
       cliVersion,
-      dshStarted
+      dshStarted,
+      dshInitializedOnly
+    }
+  })
+  ipcMain.handle(IPC.SYSTEM_OPEN_PATH, async (_evt, targetPath: string) => {
+    const resolved = path.resolve(targetPath.trim())
+    if (!fs.existsSync(resolved)) {
+      fs.mkdirSync(resolved, { recursive: true })
+    }
+    return shell.openPath(resolved)
+  })
+  const calcDirSize = (dirPath: string): number => {
+    if (!dirPath || !fs.existsSync(dirPath)) return 0
+    let total = 0
+    try {
+      const entries = fs.readdirSync(dirPath, { withFileTypes: true })
+      for (const entry of entries) {
+        const full = path.join(dirPath, entry.name)
+        try {
+          if (entry.isSymbolicLink()) continue
+          if (entry.isDirectory()) total += calcDirSize(full)
+          else if (entry.isFile()) total += fs.statSync(full).size
+        } catch {
+          // ignore unreadable entries
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return total
+  }
+  ipcMain.handle(IPC.SYSTEM_GET_DISK_USAGE, (): DiskUsageReport => {
+    const s = repos.getSettings()
+    const worktreeRoot = s.worktreeBaseDir?.trim() || path.join(os.homedir(), '.pirten-orchestrator', 'worktrees')
+    const workersRoot = s.workersBaseDir?.trim() || engine.getDefaultWorkerRootDir()
+    const logsRoot = getLogsDir() || ''
+    const tasks = repos.listTasks()
+    const activeWorktreeSet = new Set(
+      tasks
+        .filter((t) => t.status !== 'merged' && t.worktreePath)
+        .map((t) => path.resolve(t.worktreePath!))
+    )
+    let worktreesCount = 0
+    let cleanableWorktreesCount = 0
+    if (fs.existsSync(worktreeRoot)) {
+      try {
+        for (const entry of fs.readdirSync(worktreeRoot, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue
+          worktreesCount++
+          const full = path.resolve(worktreeRoot, entry.name)
+          if (!activeWorktreeSet.has(full)) cleanableWorktreesCount++
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return {
+      worktreesBytes: calcDirSize(worktreeRoot),
+      workersBytes: calcDirSize(workersRoot),
+      logsBytes: logsRoot ? calcDirSize(logsRoot) : 0,
+      worktreesCount,
+      cleanableWorktreesCount
+    }
+  })
+  ipcMain.handle(
+    IPC.SYSTEM_CLEANUP_DISK,
+    (
+      _evt,
+      input: { cleanMergedWorktrees?: boolean; cleanOldLogs?: boolean }
+    ): DiskCleanupResult => {
+      const s = repos.getSettings()
+      const worktreeRoot = s.worktreeBaseDir?.trim() || path.join(os.homedir(), '.pirten-orchestrator', 'worktrees')
+      const logsRoot = getLogsDir() || ''
+      let freedBytes = 0
+      let removedWorktrees = 0
+      let clearedLogFiles = 0
+
+      if (input.cleanMergedWorktrees && fs.existsSync(worktreeRoot)) {
+        const activeWorktreeSet = new Set(
+          repos
+            .listTasks()
+            .filter((t) => t.status !== 'merged' && t.worktreePath)
+            .map((t) => path.resolve(t.worktreePath!))
+        )
+        try {
+          for (const entry of fs.readdirSync(worktreeRoot, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue
+            const full = path.resolve(worktreeRoot, entry.name)
+            if (activeWorktreeSet.has(full)) continue
+            freedBytes += calcDirSize(full)
+            fs.rmSync(full, { recursive: true, force: true })
+            removedWorktrees++
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (input.cleanOldLogs && logsRoot && fs.existsSync(logsRoot)) {
+        try {
+          for (const entry of fs.readdirSync(logsRoot, { withFileTypes: true })) {
+            if (!entry.isFile()) continue
+            const full = path.join(logsRoot, entry.name)
+            const stat = fs.statSync(full)
+            if (entry.name === 'app.log') {
+              freedBytes += stat.size
+              fs.writeFileSync(full, '', 'utf8')
+              clearedLogFiles++
+            } else if (entry.name.startsWith('app.log')) {
+              freedBytes += stat.size
+              fs.rmSync(full, { force: true })
+              clearedLogFiles++
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      return { freedBytes, removedWorktrees, clearedLogFiles }
+    }
+  )
+  ipcMain.handle(IPC.SYSTEM_EXPORT_CONFIG, async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const result = await dialog.showSaveDialog(win, {
+      title: '导出 Pirten 配置备份',
+      defaultPath: `pirten-config-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (result.canceled || !result.filePath) return { ok: false }
+    try {
+      const bundle = {
+        schema: 'pirten-orchestrator-config/v1',
+        exportedAt: new Date().toISOString(),
+        note: '出于安全考虑，API Key 未包含在备份文件中，导入后请补填对应密钥。',
+        settings: repos.getSettings(),
+        supervisorProfiles: repos.listSupervisorProfiles().map((p) => ({
+          name: p.name,
+          provider: p.provider,
+          baseUrl: p.baseUrl,
+          model: p.model,
+          isDefault: p.isDefault
+        }))
+      }
+      fs.writeFileSync(result.filePath, JSON.stringify(bundle, null, 2), 'utf8')
+      return { ok: true, filePath: result.filePath }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle(IPC.SYSTEM_IMPORT_CONFIG, async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const result = await dialog.showOpenDialog(win, {
+      title: '导入 Pirten 配置备份',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (result.canceled || !result.filePaths[0]) return { ok: false, importedProfiles: 0 }
+    try {
+      const raw = JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8')) as {
+        settings?: Partial<AppSettings>
+        supervisorProfiles?: Array<{
+          name?: string
+          provider?: 'openai-compatible' | 'anthropic'
+          baseUrl?: string
+          model?: string
+          isDefault?: boolean
+        }>
+      }
+      if (raw.settings && typeof raw.settings === 'object') {
+        repos.updateSettings(raw.settings)
+      }
+      let importedProfiles = 0
+      const existingKeys = new Set(
+        repos
+          .listSupervisorProfiles()
+          .map((p) => `${p.provider}::${p.baseUrl.trim().replace(/\/+$/, '').toLowerCase()}::${p.model.trim()}`)
+      )
+      for (const p of raw.supervisorProfiles ?? []) {
+        if (!p.name || !p.provider || !p.baseUrl || !p.model) continue
+        const key = `${p.provider}::${p.baseUrl.trim().replace(/\/+$/, '').toLowerCase()}::${p.model.trim()}`
+        if (existingKeys.has(key)) continue
+        repos.createSupervisorProfile({
+          name: p.name,
+          provider: p.provider,
+          baseUrl: p.baseUrl,
+          model: p.model,
+          apiKey: '',
+          isDefault: p.isDefault
+        })
+        existingKeys.add(key)
+        importedProfiles++
+      }
+      broadcastState(buildSnapshot())
+      return { ok: true, importedProfiles }
+    } catch (err) {
+      return { ok: false, importedProfiles: 0, error: err instanceof Error ? err.message : String(err) }
     }
   })
   ipcMain.handle(IPC.SYSTEM_PICK_DIRECTORY, async () => {

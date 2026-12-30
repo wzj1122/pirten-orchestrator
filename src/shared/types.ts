@@ -292,8 +292,38 @@ export interface CreateSupervisorInput {
   provider: SupervisorProvider
   baseUrl: string
   apiKey?: string
+  cloneKeyFromProfileId?: string
   model: string
   isDefault?: boolean
+}
+
+export interface BatchUpdateVendorInput {
+  matchProvider: SupervisorProvider
+  matchBaseUrl: string
+  provider?: SupervisorProvider
+  baseUrl?: string
+  apiKey?: string
+}
+
+export interface SupervisorModelHealth {
+  profileId: string
+  cooldownUntil: number | null
+  consecutiveFailures: number
+  lastError: string | null
+}
+
+export interface DiskUsageReport {
+  worktreesBytes: number
+  workersBytes: number
+  logsBytes: number
+  worktreesCount: number
+  cleanableWorktreesCount: number
+}
+
+export interface DiskCleanupResult {
+  freedBytes: number
+  removedWorktrees: number
+  clearedLogFiles: number
 }
 
 export interface MagpieDetectionResult {
@@ -469,6 +499,13 @@ export interface AppSettings {
   closeBehaviorPrompted?: boolean
   auxiliarySupervisorId?: string | null
   auxiliaryModel?: string | null
+  mainModelChain?: string[]
+  auxiliaryModelChain?: string[]
+  favoriteWorkspaces?: string[]
+  rememberLastWorkspace?: boolean
+  lastWorkspaceDir?: string
+  enableDesktopNotifications?: boolean
+  maxGlobalConcurrency?: number
   autoRescueCoolingFailures?: boolean
   receiveBetaUpdates?: boolean
 }
@@ -651,6 +688,7 @@ export interface AutoSetupResult {
   cliPath: string | null
   cliVersion: string | null
   dshStarted: boolean
+  dshInitializedOnly?: boolean
   error?: string
 }
 

@@ -249,9 +249,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           dsh: res.dshInstalled ? 'done' : 'error',
           cli: res.cliInstalled ? 'done' : 'error',
           config: 'done',
-          startDsh: res.dshStarted ? 'done' : 'error'
+          startDsh: res.dshStarted || res.dshInitializedOnly ? 'done' : 'error'
         })
-        message.success('核心环境与隔离 DSH 工作区已全部自动配置完成！')
+        message.success(
+          res.dshInitializedOnly
+            ? '核心环境已安装完成！隔离 DSH 已初始化，下一步配置调度模型后将自动启动。'
+            : '核心环境与隔离 DSH 工作区已全部自动配置完成！'
+        )
       } else {
         setSetupError(res.error ?? '自动安装过程中出现错误，请查看下方日志后重试。')
         setStepStatuses({
@@ -691,12 +695,27 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                         {dshState.status === 'running'
                           ? `运行中 · MCP 端口 :${dshState.mcpPort ?? '-'}`
-                          : '生成纯净 pirten-overlay.yml 与 AGENTS.md 并自动启动'}
+                          : setupResult?.dshInitializedOnly
+                            ? '隔离目录与 pirten-mcp 已初始化，配置调度模型后将自动启动'
+                            : '生成纯净 pirten-overlay.yml 与 AGENTS.md 并自动启动'}
                       </div>
                     </div>
                   </Space>
-                  <Tag color={dshState.status === 'running' || setupResult?.dshStarted ? 'green' : 'default'} style={{ margin: 0 }}>
-                    {dshState.status === 'running' || setupResult?.dshStarted ? '运行中' : '待处理'}
+                  <Tag
+                    color={
+                      dshState.status === 'running' || setupResult?.dshStarted
+                        ? 'green'
+                        : setupResult?.dshInitializedOnly
+                          ? 'blue'
+                          : 'default'
+                    }
+                    style={{ margin: 0 }}
+                  >
+                    {dshState.status === 'running' || setupResult?.dshStarted
+                      ? '运行中'
+                      : setupResult?.dshInitializedOnly
+                        ? '已初始化'
+                        : '待处理'}
                   </Tag>
                 </div>
               </div>
@@ -767,6 +786,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   你也可以先跳过此步，进入主界面后再从左侧「多账号池」和「调度 Agent」中完成接入。
                 </div>
               </div>
+
+              <Alert
+                type="info"
+                showIcon
+                message="新手必看：两套配置分工不同"
+                description="「Pirten 多账号池」负责免费写代码（官方 CLI 干活主力）；「调度 Agent」负责拆任务与验收 Diff（指挥大脑，请配置你自己的 API 或 Magpie 里非 pirten-* 的模型）。"
+              />
 
               <div className="summary-grid">
                 <div className="summary-item" style={{ gap: 10 }}>

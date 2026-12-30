@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, Tray } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, safeStorage, Tray } from 'electron'
 import { IPC } from '@shared/ipc-channels'
 import type { CloseBehavior, CloseRequestEvent } from '@shared/types'
 import { AdapterRegistry } from './adapters/registry'
@@ -197,6 +197,20 @@ async function bootstrap(): Promise<void> {
 
   // Layer 2 idle-DSH auto-wake: only broadcast to renderer when no pirten_wait_for_workers call is waiting
   engine.onWorkerSettled((evt) => {
+    if (
+      repos.getSettings().enableDesktopNotifications !== false &&
+      Notification.isSupported() &&
+      (evt.status === 'ready_to_merge' || evt.status === 'failed')
+    ) {
+      const title = evt.status === 'ready_to_merge' ? '子任务已完成待验收' : '子任务执行失败'
+      const body =
+        evt.status === 'ready_to_merge'
+          ? `「${evt.title}」已完成（${evt.userTurns} 轮用户 / ${evt.assistantAndToolTurns} 轮助手）`
+          : `「${evt.title}」执行失败：${evt.errorMessage ?? '请打开软件查看详情'}`
+      const n = new Notification({ title, body })
+      n.on('click', () => showMainWindow())
+      n.show()
+    }
     if (mcpServer.hasActiveWaiterFor(evt.taskId, evt.runId, evt.conversationId)) {
       return
     }
