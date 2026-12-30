@@ -649,6 +649,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const activeConvIdRef = useRef<string | null>(null)
   activeConvIdRef.current = activeConvId
   const [openTabIds, setOpenTabIds] = useState<string[]>([])
+  const [closedTabIds, setClosedTabIds] = useState<Set<string>>(() => new Set())
   const [unreadConvIds, setUnreadConvIds] = useState<Set<string>>(() => new Set())
   const [messages, setMessages] = useState<DshMessageItem[]>([])
   const [draftByConv, setDraftByConv] = useState<Record<string, string>>({})
@@ -1156,17 +1157,18 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const displayedTabIds = useMemo(() => {
     const seen = new Set<string>()
     const result: string[] = []
-    const push = (id: string | null | undefined) => {
+    const push = (id: string | null | undefined, respectClosed = false) => {
       if (!id || seen.has(id) || !convById.has(id)) return
+      if (respectClosed && closedTabIds.has(id)) return
       seen.add(id)
       result.push(id)
     }
     for (const id of openTabIds) push(id)
-    for (const id of dshState.runningConversationIds ?? []) push(id)
-    for (const id of activeTaskCountByConv.keys()) push(id)
+    for (const id of dshState.runningConversationIds ?? []) push(id, true)
+    for (const id of activeTaskCountByConv.keys()) push(id, true)
     push(activeConvId)
     return result
-  }, [openTabIds, dshState.runningConversationIds, activeTaskCountByConv, activeConvId, convById])
+  }, [openTabIds, closedTabIds, dshState.runningConversationIds, activeTaskCountByConv, activeConvId, convById])
 
   const visibleTasks = activeTasks
   const inspectTask = useMemo(
@@ -1183,6 +1185,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
   const handleSelectConversation = (convId: string) => {
     setActiveConvId(convId)
+    setClosedTabIds((prev) => {
+      if (!prev.has(convId)) return prev
+      const next = new Set(prev)
+      next.delete(convId)
+      return next
+    })
     setOpenTabIds((prev) => (prev.includes(convId) ? prev : [...prev, convId]))
     setUnreadConvIds((prev) => {
       if (!prev.has(convId)) return prev
@@ -1195,6 +1203,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const handleCloseTab = (convId: string) => {
     if (runningConvIdSet.has(convId)) return
     const nextTabs = displayedTabIds.filter((id) => id !== convId)
+    setClosedTabIds((prev) => {
+      const next = new Set(prev)
+      next.add(convId)
+      return next
+    })
     setOpenTabIds((prev) => prev.filter((id) => id !== convId))
     if (activeConvId === convId) {
       setActiveConvId(nextTabs[nextTabs.length - 1] ?? null)
