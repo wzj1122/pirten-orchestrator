@@ -905,13 +905,30 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   }
 
   const visibleMessages = useMemo(() => {
-    return messages.map((m) => {
-      if (m.role !== 'user') return m
+    const result: DshMessageItem[] = []
+    let lastCompactAt = 0
+    for (const m of messages) {
+      if (m.role === 'system' && m.content.startsWith('[dsh-context:compact-checkpoint]')) {
+        if (lastCompactAt > 0 && Math.abs(m.createdAt - lastCompactAt) < 15_000) {
+          continue
+        }
+        lastCompactAt = m.createdAt
+        result.push(m)
+        continue
+      }
+      if (m.role !== 'user') {
+        result.push(m)
+        continue
+      }
       const notice = classifySystemNotice(m)
-      if (notice) return m
+      if (notice) {
+        result.push(m)
+        continue
+      }
       const stripped = stripSystemReminders(m.content)
-      return stripped !== m.content ? { ...m, content: stripped } : m
-    })
+      result.push(stripped !== m.content ? { ...m, content: stripped } : m)
+    }
+    return result
   }, [messages])
 
   // Layer 2 idle-DSH auto-wake via native JSON-RPC, routed to each task's originating conversation
