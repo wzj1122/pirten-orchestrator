@@ -973,6 +973,13 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     (_evt, input: { conversationId: string; workspaceDir: string }) =>
       dshRuntime.setWorkspaceDir(input.conversationId, input.workspaceDir)
   )
+  ipcMain.handle(
+    IPC.DSH_SET_PINNED_ACCOUNT,
+    (_evt, input: { conversationId: string; accountId: string | null }) =>
+      repos.updateDshConversation(input.conversationId, {
+        pinnedAccountId: input.accountId?.trim() || null
+      })
+  )
   ipcMain.handle(IPC.DSH_SWITCH_MODEL, (_evt, input: { profileId: string }) =>
     dshRuntime.switchModel(input.profileId)
   )

@@ -2491,6 +2491,46 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                       }
                     }}
                   />
+
+                  {accounts.length > 0 && activeConvId && (
+                    <Select
+                      size="small"
+                      variant="filled"
+                      style={{ minWidth: 140, maxWidth: 210 }}
+                      value={activeConv?.pinnedAccountId ?? ''}
+                      options={[
+                        {
+                          value: '',
+                          label:
+                            settings.accountSelectionStrategy === 'manual'
+                              ? '账号：默认手动'
+                              : '账号：自动分配'
+                        },
+                        ...accounts
+                          .filter((a) => a.enabled)
+                          .map((a) => ({
+                            value: a.id,
+                            label: `${a.name} (${a.passRate}%)`
+                          }))
+                      ]}
+                      onChange={(accId: string) => {
+                        const target = accounts.find((a) => a.id === accId)
+                        void window.pirtenApi
+                          .dshSetPinnedAccount({
+                            conversationId: activeConvId,
+                            accountId: accId || null
+                          })
+                          .then(() => refreshConversations())
+                          .then(() => {
+                            message.success(
+                              target
+                                ? `已为当前对话指定子 Agent 账号：${target.name}`
+                                : '已恢复按策略自动分配账号。'
+                            )
+                          })
+                      }}
+                    />
+                  )}
                 </Space>
 
                 <Space size={8}>

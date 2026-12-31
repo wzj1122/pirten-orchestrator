@@ -16,6 +16,8 @@ import {
   Upload
 } from 'lucide-react'
 import type {
+  AccountRecord,
+  AccountSelectionStrategy,
   AppSettings,
   AppUpdateInfo,
   AppUpdateProgress,
@@ -32,6 +34,7 @@ import type {
 
 interface SettingsViewProps {
   appVersion?: string
+  accounts?: AccountRecord[]
   settings: AppSettings
   envCheck: EnvironmentCheckResult | null
   installLogs: string
@@ -66,6 +69,7 @@ const SECTION_ITEMS: Array<{ key: SettingsSection; label: string; desc: string; 
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   appVersion,
+  accounts = [],
   settings,
   envCheck,
   installLogs,
@@ -859,6 +863,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }}
                   />
                 </div>
+                <div>
+                  <div className="field-label">子 Agent 账号分配策略</div>
+                  <Select
+                    style={{ width: '100%' }}
+                    value={(settings.accountSelectionStrategy ?? 'pass-rate') as AccountSelectionStrategy}
+                    onChange={(v) => void update({ accountSelectionStrategy: v })}
+                    options={[
+                      { value: 'pass-rate', label: '按通过率优先（默认）' },
+                      { value: 'round-robin', label: '按顺序轮询（均衡分摊额度）' },
+                      { value: 'weighted', label: '按权重分配（通过率 × 剩余并发）' },
+                      { value: 'least-loaded', label: '按最低负载优先（最空闲先接单）' },
+                      { value: 'manual', label: '手动指定（支持每个对话单独选）' }
+                    ]}
+                  />
+                </div>
+                {settings.accountSelectionStrategy === 'manual' && (
+                  <div>
+                    <div className="field-label">默认手动账号（对话未单独指定时使用）</div>
+                    <Select
+                      style={{ width: '100%' }}
+                      allowClear
+                      placeholder="请选择默认账号"
+                      value={settings.defaultManualAccountId ?? undefined}
+                      onChange={(v) => void update({ defaultManualAccountId: v ?? null })}
+                      options={accounts
+                        .filter((a) => a.enabled)
+                        .map((a) => ({
+                          value: a.id,
+                          label: `${a.name} (${a.passRate}% · 并发${a.maxConcurrency})`
+                        }))}
+                    />
+                  </div>
+                )}
               </div>
 
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
@@ -874,7 +911,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onChange={(checked) => void update({ singleAccountPerRun: checked })}
                   />
                   <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                    同一任务只使用同一个账号（开启后，同一对话/任务下的并发子 Agent 与自动交接均锁定同一账号，不跨账号分散调度）
+                    同一任务只使用同一个账号（开启后，同一对话/任务下的并发子 Agent 与自动交接均锁定同一账号；若在对话输入框左下角手动指定了账号，则始终以对话指定为准）
                   </span>
                 </Space>
                 <Space>

@@ -69,6 +69,8 @@ function defaultSettings(): AppSettings {
     minAssistantTurns: MIN_PASSING_ASSISTANT_TURNS,
     planFirstUserTurn: true,
     singleAccountPerRun: false,
+    accountSelectionStrategy: 'pass-rate',
+    defaultManualAccountId: null,
     enableBwrapOnLinux: false,
     autoMerge: false,
     autoApprovePlan: false,
@@ -1250,6 +1252,7 @@ export class Repositories {
     permissionMode?: DshPermissionPreset
     modelLabel?: string | null
     workspaceDir?: string | null
+    pinnedAccountId?: string | null
     createdAt?: number
     updatedAt?: number
   }): DshConversation {
@@ -1263,10 +1266,11 @@ export class Repositories {
       input?.workspaceDir !== undefined
         ? input.workspaceDir
         : this.getSettings().defaultWorkspaceDir?.trim() || null
+    const pinnedAccountId = input?.pinnedAccountId?.trim() || null
     this.exec(
-      `INSERT INTO dsh_conversations (id, title, permission_mode, model_label, workspace_dir, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, title, mode, input?.modelLabel ?? null, workspaceDir, createdAt, updatedAt]
+      `INSERT INTO dsh_conversations (id, title, permission_mode, model_label, workspace_dir, pinned_account_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, title, mode, input?.modelLabel ?? null, workspaceDir, pinnedAccountId, createdAt, updatedAt]
     )
     return this.getDshConversation(id)!
   }
@@ -1278,19 +1282,23 @@ export class Repositories {
       permissionMode: DshPermissionPreset
       modelLabel: string | null
       workspaceDir: string | null
+      pinnedAccountId: string | null
     }>
   ): DshConversation {
     const existing = this.getDshConversation(id)
     if (!existing) throw new Error(`Conversation not found: ${id}`)
     const now = Date.now()
     this.exec(
-      `UPDATE dsh_conversations SET title = ?, permission_mode = ?, model_label = ?, workspace_dir = ?, updated_at = ?
+      `UPDATE dsh_conversations SET title = ?, permission_mode = ?, model_label = ?, workspace_dir = ?, pinned_account_id = ?, updated_at = ?
        WHERE id = ?`,
       [
         patch.title ?? existing.title,
         patch.permissionMode ?? existing.permissionMode,
         patch.modelLabel !== undefined ? patch.modelLabel : existing.modelLabel,
         patch.workspaceDir !== undefined ? patch.workspaceDir : existing.workspaceDir ?? null,
+        patch.pinnedAccountId !== undefined
+          ? patch.pinnedAccountId
+          : existing.pinnedAccountId ?? null,
         now,
         id
       ]
@@ -1594,6 +1602,10 @@ export class Repositories {
         row.workspace_dir === null || row.workspace_dir === undefined
           ? null
           : String(row.workspace_dir),
+      pinnedAccountId:
+        row.pinned_account_id === null || row.pinned_account_id === undefined
+          ? null
+          : String(row.pinned_account_id),
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at)
     }

@@ -240,7 +240,8 @@ export class AppDatabase {
       ['steps_json', 'TEXT']
     ])
     ensureColumns('dsh_conversations', [
-      ['workspace_dir', 'TEXT']
+      ['workspace_dir', 'TEXT'],
+      ['pinned_account_id', 'TEXT']
     ])
     ensureColumns('dsh_messages', [
       ['blocks_json', 'TEXT'],

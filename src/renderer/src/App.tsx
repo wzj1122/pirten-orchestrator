@@ -352,6 +352,7 @@ export default function App() {
           ) : tab === 'settings' ? (
             <SettingsView
               appVersion={snapshot.appVersion}
+              accounts={snapshot.accounts}
               settings={snapshot.settings}
               envCheck={envCheck}
               installLogs={installLogs}

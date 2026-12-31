@@ -472,6 +472,13 @@ export interface CliUpdateInfo {
   registryUsed?: string | null
 }
 
+export type AccountSelectionStrategy =
+  | 'pass-rate'
+  | 'round-robin'
+  | 'weighted'
+  | 'least-loaded'
+  | 'manual'
+
 export interface AppSettings {
   codexBinaryPath: string
   opencodeBinaryPath: string
@@ -488,6 +495,8 @@ export interface AppSettings {
   minAssistantTurns: number
   planFirstUserTurn?: boolean
   singleAccountPerRun?: boolean
+  accountSelectionStrategy?: AccountSelectionStrategy
+  defaultManualAccountId?: string | null
   enableBwrapOnLinux: boolean
   autoMerge: boolean
   autoApprovePlan: boolean
@@ -532,6 +541,7 @@ export interface DshConversation {
   permissionMode: DshPermissionPreset
   modelLabel: string | null
   workspaceDir?: string | null
+  pinnedAccountId?: string | null
   createdAt: number
   updatedAt: number
 }
