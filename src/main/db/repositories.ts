@@ -67,6 +67,7 @@ function defaultSettings(): AppSettings {
     handoffTokenThreshold: DEFAULT_HANDOFF_TOKENS,
     minUserTurns: MIN_USER_TURNS,
     minAssistantTurns: MIN_PASSING_ASSISTANT_TURNS,
+    planFirstUserTurn: true,
     enableBwrapOnLinux: false,
     autoMerge: false,
     autoApprovePlan: false,

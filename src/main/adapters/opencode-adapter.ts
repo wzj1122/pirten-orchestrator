@@ -164,13 +164,14 @@ export function parseOpenCodeJsonLine(line: string): NormalizedCliEvent | null {
         : {}
     const inputTokens = Number(tokens.input ?? 0)
     const cachedInputTokens = Number(cache.read ?? 0)
+    const totalInputTokens = inputTokens + cachedInputTokens
     const outputTokens = Number(tokens.output ?? 0)
     return {
       kind: 'token_usage',
-      summary: `Step finished (in: ${inputTokens}, cached: ${cachedInputTokens}, out: ${outputTokens})`,
+      summary: `Step finished (in: ${totalInputTokens}, cached: ${cachedInputTokens}, out: ${outputTokens})`,
       rawJson: trimmed,
       externalSessionId: sessionId || undefined,
-      inputTokens: inputTokens > 0 ? inputTokens : undefined,
+      inputTokens: totalInputTokens > 0 ? totalInputTokens : undefined,
       cachedInputTokens: cachedInputTokens > 0 ? cachedInputTokens : undefined,
       outputTokens: outputTokens > 0 ? outputTokens : undefined
     }

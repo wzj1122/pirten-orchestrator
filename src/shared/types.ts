@@ -486,6 +486,7 @@ export interface AppSettings {
   handoffTokenThreshold: number
   minUserTurns: number
   minAssistantTurns: number
+  planFirstUserTurn?: boolean
   enableBwrapOnLinux: boolean
   autoMerge: boolean
   autoApprovePlan: boolean
