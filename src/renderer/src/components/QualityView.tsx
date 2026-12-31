@@ -37,6 +37,9 @@ export const QualityView: React.FC<QualityViewProps> = ({ accounts, settings, on
   const [details, setDetails] = useState<PirtenQualityDetails | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const loadingRef = React.useRef(false)
+  const errorRef = React.useRef<string | null>(null)
+  errorRef.current = error
   const [filter, setFilter] = useState<'all' | 'pending' | 'rescuable' | 'pass' | 'fail'>('all')
   const [rescuingId, setRescuingId] = useState<string | null>(null)
 
@@ -47,7 +50,8 @@ export const QualityView: React.FC<QualityViewProps> = ({ accounts, settings, on
   }, [linkedAccounts, selectedAccountId])
 
   const loadDetails = useCallback(async (accId: string | null) => {
-    if (!accId) return
+    if (!accId || loadingRef.current) return
+    loadingRef.current = true
     setLoading(true)
     setError(null)
     try {
@@ -56,6 +60,7 @@ export const QualityView: React.FC<QualityViewProps> = ({ accounts, settings, on
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
+      loadingRef.current = false
       setLoading(false)
     }
   }, [])
@@ -64,8 +69,10 @@ export const QualityView: React.FC<QualityViewProps> = ({ accounts, settings, on
     void loadDetails(selectedAccountId)
     if (!selectedAccountId) return
     const timer = setInterval(() => {
+      if (document.hidden || loadingRef.current) return
+      if (errorRef.current && /429|频率限制/.test(errorRef.current)) return
       void loadDetails(selectedAccountId)
-    }, 30_000)
+    }, 60_000)
     return () => clearInterval(timer)
   }, [selectedAccountId, loadDetails])
 

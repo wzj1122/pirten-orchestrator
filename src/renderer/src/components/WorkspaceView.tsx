@@ -3516,20 +3516,38 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               </div>
             )}
 
-            {inspectTask.currentSessionId && inspectTask.status !== 'merged' && (
-              <div style={{ display: 'flex', gap: 8 }}>
-                <Input
-                  placeholder="向当前子任务原会话追加人工指令 / 验收反馈…"
-                  value={followupText}
-                  onChange={(e) => setFollowupText(e.target.value)}
-                  onPressEnter={() => void handleSendFollowup()}
-                  disabled={sendingFollowup}
-                />
-                <Button type="primary" icon={<Send size={13} />} loading={sendingFollowup} onClick={() => void handleSendFollowup()}>
-                  发送
-                </Button>
-              </div>
-            )}
+            {inspectTask.currentSessionId && inspectTask.status !== 'merged' && (() => {
+              const isTurnRunning =
+                inspectTask.status === 'running' ||
+                inspectTask.status === 'handing_off' ||
+                inspectTask.status === 'verifying'
+              return (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <Input
+                    placeholder={
+                      isTurnRunning
+                        ? '子任务正在执行中，请等待本轮完成后再追问…'
+                        : '向当前子任务原会话追加人工指令 / 验收反馈…'
+                    }
+                    value={followupText}
+                    onChange={(e) => setFollowupText(e.target.value)}
+                    onPressEnter={() => {
+                      if (!isTurnRunning) void handleSendFollowup()
+                    }}
+                    disabled={sendingFollowup || isTurnRunning}
+                  />
+                  <Button
+                    type="primary"
+                    icon={<Send size={13} />}
+                    loading={sendingFollowup}
+                    disabled={isTurnRunning}
+                    onClick={() => void handleSendFollowup()}
+                  >
+                    发送
+                  </Button>
+                </div>
+              )
+            })()}
           </div>
         )}
       </Drawer>

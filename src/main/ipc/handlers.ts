@@ -228,10 +228,18 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     }
     const localSessions = repos.listSessions().filter((s) => s.accountId === acc.id && s.externalSessionId)
     const tasksById = new Map(repos.listTasks().map((t) => [t.id, t]))
+    const usedSessionIds = new Set<string>()
     for (const item of details.sessions) {
       if (!item.recordedAtMs) continue
-      const candidate = localSessions.find((s) => Math.abs(s.startedAt - item.recordedAtMs!) <= 20 * 60_000)
+      const inWindow = localSessions
+        .filter((s) => Math.abs(s.startedAt - item.recordedAtMs!) <= 20 * 60_000)
+        .sort(
+          (a, b) =>
+            Math.abs(a.startedAt - item.recordedAtMs!) - Math.abs(b.startedAt - item.recordedAtMs!)
+        )
+      const candidate = inWindow.find((s) => !usedSessionIds.has(s.id)) ?? inWindow[0]
       if (candidate) {
+        usedSessionIds.add(candidate.id)
         const task = tasksById.get(candidate.taskId)
         item.matchedTaskId = candidate.taskId
         item.matchedTaskTitle = task?.title ?? null

@@ -253,15 +253,51 @@ export class AppDatabase {
 
   /**
    * Atomically writes the SQLite binary image to disk via temp-file rename.
+   * On Windows, retries transient EPERM/EBUSY/EACCES locks (e.g. antivirus/indexer)
+   * and falls back to direct write if rename still fails.
    */
   persist(): void {
     if (!this.filePath || !this.db) return
     const dir = path.dirname(this.filePath)
     fs.mkdirSync(dir, { recursive: true })
-    const tmpPath = `${this.filePath}.tmp`
+    const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`
     const buffer = Buffer.from(this.db.export())
     fs.writeFileSync(tmpPath, buffer)
-    fs.renameSync(tmpPath, this.filePath)
+
+    const retryDelays = [25, 50, 100, 150, 250]
+    const sleepBuf = new Int32Array(new SharedArrayBuffer(4))
+    let lastErr: unknown = null
+
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        fs.renameSync(tmpPath, this.filePath)
+        return
+      } catch (err) {
+        lastErr = err
+        const code = (err as NodeJS.ErrnoException)?.code
+        const isTransientLock = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
+        if (!isTransientLock || attempt === retryDelays.length) {
+          break
+        }
+        Atomics.wait(sleepBuf, 0, 0, retryDelays[attempt])
+      }
+    }
+
+    try {
+      fs.writeFileSync(this.filePath, buffer)
+      try {
+        fs.unlinkSync(tmpPath)
+      } catch {
+        // ignore temp cleanup error
+      }
+    } catch {
+      try {
+        fs.unlinkSync(tmpPath)
+      } catch {
+        // ignore temp cleanup error
+      }
+      throw lastErr
+    }
   }
 
   close(): void {

@@ -4,6 +4,13 @@ import { fileURLToPath } from 'node:url'
 import { shell } from 'electron'
 
 const WINDOWS_ABS_PATH_RE = /^[a-zA-Z]:[\\/]/
+const LEADING_SLASH_WIN_DRIVE_RE = /^[/\\]+([a-zA-Z]:[\\/].*)$/
+const FILE_URL_DOUBLE_SLASH_WIN_DRIVE_RE = /^file:\/\/([a-zA-Z]:[\\/].*)$/i
+
+function stripLeadingSlashBeforeWindowsDrive(raw: string): string {
+  const match = raw.match(LEADING_SLASH_WIN_DRIVE_RE)
+  return match ? match[1] : raw
+}
 
 function stripLineSuffix(rawPath: string): string {
   // Strip trailing #L12-L34 or :12(:34)? while preserving Windows drive letter (C:\...)
@@ -27,28 +34,37 @@ export function resolveLocalFilePath(rawHref: string): string | null {
 
   if (/^file:\/\//i.test(trimmed)) {
     try {
-      const parsed = new URL(trimmed)
+      const normalizedFileUrl = trimmed.replace(FILE_URL_DOUBLE_SLASH_WIN_DRIVE_RE, 'file:///$1')
+      const parsed = new URL(normalizedFileUrl)
       parsed.hash = ''
       parsed.search = ''
-      const fsPath = stripLineSuffix(fileURLToPath(parsed))
+      const fsPath = stripLeadingSlashBeforeWindowsDrive(stripLineSuffix(fileURLToPath(parsed)))
       return path.normalize(fsPath)
     } catch {
       return null
     }
   }
 
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !WINDOWS_ABS_PATH_RE.test(trimmed)) {
+  let decoded = trimmed
+  try {
+    decoded = decodeURIComponent(trimmed)
+  } catch {
+    // Keep raw string if not valid percent-encoding
+  }
+
+  const candidateBase = stripLeadingSlashBeforeWindowsDrive(decoded)
+
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidateBase) && !WINDOWS_ABS_PATH_RE.test(candidateBase)) {
     return null
   }
 
-  if (trimmed.startsWith('/') || WINDOWS_ABS_PATH_RE.test(trimmed)) {
-    let candidate = stripLineSuffix(trimmed)
-    try {
-      candidate = decodeURIComponent(candidate)
-    } catch {
-      // Keep raw string if not valid percent-encoding
-    }
-    return path.normalize(candidate)
+  if (
+    decoded.startsWith('/') ||
+    decoded.startsWith('\\') ||
+    WINDOWS_ABS_PATH_RE.test(candidateBase)
+  ) {
+    const cleaned = stripLeadingSlashBeforeWindowsDrive(stripLineSuffix(candidateBase))
+    return path.normalize(cleaned)
   }
 
   return null
