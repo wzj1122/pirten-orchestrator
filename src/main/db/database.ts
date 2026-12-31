@@ -262,7 +262,22 @@ export class AppDatabase {
     fs.mkdirSync(dir, { recursive: true })
     const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`
     const buffer = Buffer.from(this.db.export())
-    fs.writeFileSync(tmpPath, buffer)
+    try {
+      fs.writeFileSync(tmpPath, buffer)
+    } catch (err) {
+      try {
+        fs.unlinkSync(tmpPath)
+      } catch {
+        // ignore temp cleanup error
+      }
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOSPC') {
+        console.error(
+          `[database] 磁盘空间不足 (ENOSPC)，本次 SQLite 落盘已跳过以避免进程崩溃：${this.filePath}`
+        )
+        return
+      }
+      throw err
+    }
 
     const retryDelays = [25, 50, 100, 150, 250]
     const sleepBuf = new Int32Array(new SharedArrayBuffer(4))
@@ -290,11 +305,17 @@ export class AppDatabase {
       } catch {
         // ignore temp cleanup error
       }
-    } catch {
+    } catch (fallbackErr) {
       try {
         fs.unlinkSync(tmpPath)
       } catch {
         // ignore temp cleanup error
+      }
+      if ((fallbackErr as NodeJS.ErrnoException)?.code === 'ENOSPC') {
+        console.error(
+          `[database] 磁盘空间不足 (ENOSPC)，SQLite 兜底写入已跳过以避免进程崩溃：${this.filePath}`
+        )
+        return
       }
       throw lastErr
     }
