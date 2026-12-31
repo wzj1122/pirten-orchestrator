@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Button, Input, InputNumber, Select, Space, Switch, Tag, message } from 'antd'
+import { Button, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
 import {
   Compass,
   Download,
@@ -38,6 +38,7 @@ interface SettingsViewProps {
   installingCli: InstallTarget | null
   onRefreshEnv: () => void
   onInstallCli: (target: InstallTarget, options?: InstallOptions) => void
+  onUninstallCli: (target: InstallTarget) => void
   onClearLogs: () => void
   onOpenOnboarding?: () => void
 }
@@ -71,6 +72,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   installingCli,
   onRefreshEnv,
   onInstallCli,
+  onUninstallCli,
   onClearLogs,
   onOpenOnboarding
 }) => {
@@ -619,22 +621,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 'auto', minHeight: 24, display: 'flex', alignItems: 'center' }}>
                         独立隔离于软件目录，不触碰日常 ~/.dsh
                       </div>
-                      <Button
-                        size="small"
-                        type={!dshAvailable || dshHasUpdate ? 'primary' : 'default'}
-                        ghost={dshAvailable && dshHasUpdate}
-                        disabled={dshAvailable && !dshHasUpdate}
-                        loading={installingCli === 'dsh'}
-                        onClick={() => onInstallCli('dsh', getInstallOptions())}
-                      >
-                        {!dshAvailable
-                          ? `一键安装 (${envCheck?.dsh.installPackage ?? '@deepseek-ai/dsh'})`
-                          : dshHasUpdate
-                            ? `更新至 v${dshInfo?.latestVersion}`
-                            : checkingUpdates
-                              ? '检查更新中…'
-                              : '已是最新'}
-                      </Button>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <Button
+                          size="small"
+                          style={{ flex: 1 }}
+                          type={!dshAvailable || dshHasUpdate ? 'primary' : 'default'}
+                          ghost={dshAvailable && dshHasUpdate}
+                          disabled={dshAvailable && !dshHasUpdate}
+                          loading={installingCli === 'dsh'}
+                          onClick={() => onInstallCli('dsh', getInstallOptions())}
+                        >
+                          {!dshAvailable
+                            ? `一键安装 (${envCheck?.dsh.installPackage ?? '@deepseek-ai/dsh'})`
+                            : dshHasUpdate
+                              ? `更新至 v${dshInfo?.latestVersion}`
+                              : checkingUpdates
+                                ? '检查更新中…'
+                                : '已是最新'}
+                        </Button>
+                        {dshAvailable && (
+                          <Popconfirm
+                            title="确认卸载 DSH？"
+                            description="卸载将停止当前调度引擎，之后可随时重新一键安装（不会删除您的历史对话数据）。"
+                            okText="确认卸载"
+                            cancelText="取消"
+                            okButtonProps={{ danger: true }}
+                            onConfirm={() => onUninstallCli('dsh')}
+                          >
+                            <Button
+                              size="small"
+                              danger
+                              icon={<Trash2 size={12} />}
+                              disabled={Boolean(installingCli)}
+                            >
+                              卸载
+                            </Button>
+                          </Popconfirm>
+                        )}
+                      </div>
                     </div>
                   )
                 })()}
@@ -712,22 +736,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             </Button>
                           )}
                       </div>
-                      <Button
-                        size="small"
-                        type={!info?.available || hasUpdate ? 'primary' : 'default'}
-                        ghost={Boolean(info?.available) && hasUpdate}
-                        disabled={Boolean(info?.available) && !hasUpdate}
-                        loading={installingCli === cliType}
-                        onClick={() => onInstallCli(cliType, getInstallOptions())}
-                      >
-                        {!info?.available
-                          ? `一键安装 (${info?.installPackage ?? ''})`
-                          : hasUpdate
-                            ? `更新至 v${upd?.latestVersion}`
-                            : checkingUpdates
-                              ? '检查更新中…'
-                              : '已是最新'}
-                      </Button>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <Button
+                          size="small"
+                          style={{ flex: 1 }}
+                          type={!info?.available || hasUpdate ? 'primary' : 'default'}
+                          ghost={Boolean(info?.available) && hasUpdate}
+                          disabled={Boolean(info?.available) && !hasUpdate}
+                          loading={installingCli === cliType}
+                          onClick={() => onInstallCli(cliType, getInstallOptions())}
+                        >
+                          {!info?.available
+                            ? `一键安装 (${info?.installPackage ?? ''})`
+                            : hasUpdate
+                              ? `更新至 v${upd?.latestVersion}`
+                              : checkingUpdates
+                                ? '检查更新中…'
+                                : '已是最新'}
+                        </Button>
+                        {info?.available && (
+                          <Popconfirm
+                            title={`确认卸载 ${shortTitle}？`}
+                            description={`将通过 npm 全局卸载 ${shortTitle}，之后可随时重新一键安装。`}
+                            okText="确认卸载"
+                            cancelText="取消"
+                            okButtonProps={{ danger: true }}
+                            onConfirm={() => onUninstallCli(cliType)}
+                          >
+                            <Button
+                              size="small"
+                              danger
+                              icon={<Trash2 size={12} />}
+                              disabled={Boolean(installingCli)}
+                            >
+                              卸载
+                            </Button>
+                          </Popconfirm>
+                        )}
+                      </div>
                     </div>
                   )
                 })}
@@ -737,10 +783,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div ref={logSectionRef} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <Space size={8}>
-                      <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>安装日志</span>
+                      <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>操作日志</span>
                       {installingCli && (
                         <Tag color="processing" style={{ margin: 0 }}>
-                          正在安装 {installingCli}…
+                          正在处理 {installingCli}…
                         </Tag>
                       )}
                     </Space>
@@ -820,6 +866,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <Space size="large" wrap style={{ paddingTop: 4 }}>
+                <Space>
+                  <Switch
+                    size="small"
+                    loading={updating}
+                    checked={settings.singleAccountPerRun ?? false}
+                    onChange={(checked) => void update({ singleAccountPerRun: checked })}
+                  />
+                  <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    同一任务只使用同一个账号（开启后，同一对话/任务下的并发子 Agent 与自动交接均锁定同一账号，不跨账号分散调度）
+                  </span>
+                </Space>
                 <Space>
                   <Switch
                     size="small"

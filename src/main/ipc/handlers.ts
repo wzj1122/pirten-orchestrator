@@ -37,7 +37,8 @@ import {
   resolveCliBinary,
   resolveDshCliBinary,
   resolveNodeInfo,
-  resolveNpmInfo
+  resolveNpmInfo,
+  uninstallPackageGlobally
 } from '../adapters/cli-installer'
 import {
   ensureManagedNodeRuntime,
@@ -198,7 +199,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     let authToken = acc.authToken
     if (acc.tokenExpiresAt && acc.tokenExpiresAt - Date.now() < 120_000 && acc.refreshToken) {
       try {
-        const refreshed = await refreshPirtenToken(acc.refreshToken)
+        const refreshed = await refreshPirtenToken(acc.refreshToken, fetch, acc.id)
         authToken = refreshed.accessToken
         repos.setAccountAuthTokens(acc.id, {
           authToken: refreshed.accessToken,
@@ -214,7 +215,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       details = await fetchPirtenQualityDetails(acc.id, acc.name, authToken)
     } catch (err) {
       if (err instanceof PirtenAuthExpiredError && acc.refreshToken) {
-        const refreshed = await refreshPirtenToken(acc.refreshToken)
+        const refreshed = await refreshPirtenToken(acc.refreshToken, fetch, acc.id)
         authToken = refreshed.accessToken
         repos.setAccountAuthTokens(acc.id, {
           authToken: refreshed.accessToken,
@@ -510,6 +511,28 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       return result
     }
   )
+  ipcMain.handle(IPC.SYSTEM_UNINSTALL_CLI, async (_evt, target: InstallTarget) => {
+    if (target === 'dsh') {
+      await dshRuntime.stop().catch(() => {})
+    }
+    const result = await uninstallPackageGlobally(target, (chunk) => {
+      broadcastInstallLog({ cliType: target, chunk })
+    })
+    if (result.ok) {
+      if (target === 'codex') repos.updateSettings({ codexBinaryPath: '' })
+      else if (target === 'opencode') repos.updateSettings({ opencodeBinaryPath: '' })
+      else if (target === 'gemini-cli') repos.updateSettings({ geminiBinaryPath: '' })
+      broadcastState(buildSnapshot())
+    }
+    broadcastInstallLog({
+      cliType: target,
+      chunk: '',
+      done: true,
+      success: result.ok,
+      error: result.error
+    })
+    return result
+  })
   ipcMain.handle(IPC.SYSTEM_AUTO_SETUP, async (_evt, input: AutoSetupInput): Promise<AutoSetupResult> => {
     const selectedCli = input.selectedCli
     const log = (cliType: InstallTarget, chunk: string) => broadcastInstallLog({ cliType, chunk })

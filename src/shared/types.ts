@@ -487,6 +487,7 @@ export interface AppSettings {
   minUserTurns: number
   minAssistantTurns: number
   planFirstUserTurn?: boolean
+  singleAccountPerRun?: boolean
   enableBwrapOnLinux: boolean
   autoMerge: boolean
   autoApprovePlan: boolean

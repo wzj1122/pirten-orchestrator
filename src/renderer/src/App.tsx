@@ -178,6 +178,17 @@ export default function App() {
     }
   }
 
+  const handleUninstallCli = async (target: InstallTarget) => {
+    setInstallingCli(target)
+    setInstallLogs(`开始卸载 ${target}...\n`)
+    try {
+      await window.pirtenApi.uninstallCli(target)
+    } catch (err) {
+      setInstallingCli(null)
+      message.error(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   const finishOnboarding = (nextTab?: NavTab) => {
     void window.pirtenApi.updateSettings({ onboardingCompleted: true })
     setShowOnboarding(false)
@@ -347,6 +358,7 @@ export default function App() {
               installingCli={installingCli}
               onRefreshEnv={refreshEnv}
               onInstallCli={(c, opts) => void handleInstallCli(c, opts)}
+              onUninstallCli={(c) => void handleUninstallCli(c)}
               onClearLogs={() => setInstallLogs('')}
               onOpenOnboarding={() => setShowOnboarding(true)}
             />

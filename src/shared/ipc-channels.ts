@@ -74,6 +74,7 @@ export const IPC = {
   SYSTEM_IMPORT_CONFIG: 'system:import-config',
   SYSTEM_TEST_MIRRORS: 'system:test-mirrors',
   SYSTEM_INSTALL_CLI: 'system:install-cli',
+  SYSTEM_UNINSTALL_CLI: 'system:uninstall-cli',
   SYSTEM_AUTO_SETUP: 'system:auto-setup',
   SYSTEM_PICK_DIRECTORY: 'system:pick-directory',
   SYSTEM_PICK_FILES: 'system:pick-files',

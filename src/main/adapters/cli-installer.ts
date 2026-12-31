@@ -598,6 +598,92 @@ export async function installCliGlobally(
   return installPackageGlobally(cliType, onLog)
 }
 
+/**
+ * Uninstalls DSH or a supported coding CLI from detected global npm prefixes,
+ * streaming stdout/stderr chunks to the caller.
+ */
+export async function uninstallPackageGlobally(
+  target: InstallTarget,
+  onLog: (chunk: string) => void
+): Promise<CliInstallResult> {
+  const pkgName =
+    target === 'dsh' ? DSH_PACKAGE.npmPackage : CLI_PACKAGES[target].npmPackage
+  const displayName =
+    target === 'dsh' ? DSH_PACKAGE.displayName : CLI_PACKAGES[target].displayName
+
+  const npmInfo = await resolveNpmInfo()
+  if (!npmInfo.available) {
+    const errMsg = '未检测到可用的 npm，无法自动卸载。请先手动删除对应可执行文件。'
+    onLog(`[ERROR] ${errMsg}\n`)
+    return {
+      ok: false,
+      exitCode: -1,
+      resolvedPath: null,
+      version: null,
+      error: errMsg
+    }
+  }
+
+  const prefixes: Array<string | null> = [null]
+  const managedPrefix = getManagedNpmPrefix()
+  if (managedPrefix && fs.existsSync(managedPrefix)) {
+    prefixes.push(managedPrefix)
+  }
+  if (process.platform !== 'win32') {
+    const userGlobal = path.join(os.homedir(), '.npm-global')
+    if (fs.existsSync(userGlobal) && !prefixes.includes(userGlobal)) {
+      prefixes.push(userGlobal)
+    }
+  }
+
+  const npmCmd = npmInfo.path ?? 'npm'
+  const env = getEnrichedEnv()
+
+  for (const prefix of prefixes) {
+    const args = ['uninstall', '-g', ...(prefix ? ['--prefix', prefix] : []), pkgName]
+    const spec = resolveWinSpawnSpec(npmCmd, args)
+    onLog(`> npm ${args.join(' ')}\n`)
+    await new Promise<void>((resolve) => {
+      const child = spawn(spec.command, spec.args, {
+        shell: spec.shell,
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
+        windowsHide: true,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      child.stdout?.on('data', (d: Buffer) => onLog(d.toString('utf8')))
+      child.stderr?.on('data', (d: Buffer) => onLog(d.toString('utf8')))
+      child.on('error', (err) => {
+        onLog(`[WARN] 卸载命令启动失败：${err.message}\n`)
+        resolve()
+      })
+      child.on('close', () => resolve())
+    })
+  }
+
+  const remaining =
+    target === 'dsh' ? await resolveDshCliBinary() : await resolveCliBinary(target)
+  if (!remaining) {
+    onLog(`[OK] 已完成 ${displayName} (${pkgName}) 卸载。\n`)
+    return {
+      ok: true,
+      exitCode: 0,
+      resolvedPath: null,
+      version: null
+    }
+  }
+
+  const msg = `已执行 npm 卸载，但仍在 ${remaining} 检测到可执行文件（可能由其他方式安装，请手动移除）。`
+  onLog(`[WARN] ${msg}\n`)
+  return {
+    ok: false,
+    exitCode: 0,
+    resolvedPath: remaining,
+    version: null,
+    error: msg
+  }
+}
+
 async function findNpmOnPosix(): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync('which', ['npm'])

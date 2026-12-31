@@ -68,6 +68,7 @@ function defaultSettings(): AppSettings {
     minUserTurns: MIN_USER_TURNS,
     minAssistantTurns: MIN_PASSING_ASSISTANT_TURNS,
     planFirstUserTurn: true,
+    singleAccountPerRun: false,
     enableBwrapOnLinux: false,
     autoMerge: false,
     autoApprovePlan: false,

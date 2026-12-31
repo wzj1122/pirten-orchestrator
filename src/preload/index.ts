@@ -138,6 +138,7 @@ export interface PirtenApi {
   importConfig(): Promise<{ ok: boolean; importedProfiles: number; error?: string }>
   testMirrors(): Promise<MirrorSpeedTestResult>
   installCli(target: InstallTarget, options?: InstallOptions): Promise<CliInstallResult>
+  uninstallCli(target: InstallTarget): Promise<CliInstallResult>
   runAutoSetup(input: AutoSetupInput): Promise<AutoSetupResult>
   pickDirectory(): Promise<string | null>
   pickFiles(): Promise<string[]>
@@ -256,6 +257,7 @@ const api: PirtenApi = {
   importConfig: () => ipcRenderer.invoke(IPC.SYSTEM_IMPORT_CONFIG),
   testMirrors: () => ipcRenderer.invoke(IPC.SYSTEM_TEST_MIRRORS),
   installCli: (target, options) => ipcRenderer.invoke(IPC.SYSTEM_INSTALL_CLI, target, options),
+  uninstallCli: (target) => ipcRenderer.invoke(IPC.SYSTEM_UNINSTALL_CLI, target),
   runAutoSetup: (input) => ipcRenderer.invoke(IPC.SYSTEM_AUTO_SETUP, input),
   pickDirectory: () => ipcRenderer.invoke(IPC.SYSTEM_PICK_DIRECTORY),
   pickFiles: () => ipcRenderer.invoke(IPC.SYSTEM_PICK_FILES),
