@@ -46,6 +46,8 @@ import type {
   PirtenSyncResult,
   PlanRunInput,
   RescueSessionResult,
+  ResetSettingsOptions,
+  ResetSettingsResult,
   RunMessage,
   SendVerifyCodeInput,
   SessionEvent,
@@ -122,6 +124,7 @@ export interface PirtenApi {
   cleanupWorktree(taskId: string, deleteBranch?: boolean): Promise<void>
 
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>
+  resetSettings(options?: ResetSettingsOptions): Promise<ResetSettingsResult>
   checkEnvironment(): Promise<EnvironmentCheckResult>
   checkCliUpdates(registryUrl?: string): Promise<Record<InstallTarget, CliUpdateInfo>>
   checkAppUpdate(): Promise<AppUpdateInfo>
@@ -238,6 +241,7 @@ const api: PirtenApi = {
     ipcRenderer.invoke(IPC.GIT_CLEANUP_WORKTREE, taskId, deleteBranch),
 
   updateSettings: (patch) => ipcRenderer.invoke(IPC.SETTINGS_UPDATE, patch),
+  resetSettings: (options) => ipcRenderer.invoke(IPC.SETTINGS_RESET, options),
   checkEnvironment: () => ipcRenderer.invoke(IPC.SYSTEM_CHECK_ENV),
   checkCliUpdates: (registryUrl) => ipcRenderer.invoke(IPC.SYSTEM_CHECK_CLI_UPDATES, registryUrl),
   checkAppUpdate: () => ipcRenderer.invoke(IPC.SYSTEM_CHECK_APP_UPDATE),

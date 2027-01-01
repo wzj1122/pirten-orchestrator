@@ -52,6 +52,7 @@ export function buildCodexConfigToml(account: {
     `review_model = "${model}"`,
     'web_search = "live"',
     'approvals_reviewer = "user"',
+    'approval_policy = "never"',
     ...(useWs ? [`experimental_realtime_ws_base_url = "${wsBaseUrl}"`] : []),
     `model_reasoning_effort = "${effort}"`,
     '',
@@ -580,9 +581,20 @@ export class CodexAdapter implements CliAdapter {
           '--skip-git-repo-check',
           '-c',
           'sandbox_mode="workspace-write"',
+          '-c',
+          'approval_policy="never"',
           options.prompt
         ]
-      : ['exec', '--json', '-s', 'workspace-write', '--skip-git-repo-check', options.prompt]
+      : [
+          'exec',
+          '--json',
+          '-s',
+          'workspace-write',
+          '-c',
+          'approval_policy="never"',
+          '--skip-git-repo-check',
+          options.prompt
+        ]
 
     let command = bin
     let args = baseArgs

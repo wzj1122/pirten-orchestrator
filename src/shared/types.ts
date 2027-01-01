@@ -785,6 +785,18 @@ export interface CreateManualTaskInput {
   conversationId?: string | null
 }
 
+export interface ResetSettingsOptions {
+  resetDshHome?: boolean
+  reopenOnboarding?: boolean
+}
+
+export interface ResetSettingsResult {
+  ok: boolean
+  settings: AppSettings
+  dshReset?: boolean
+  error?: string
+}
+
 export interface DshRuntimeState {
   status: 'stopped' | 'starting' | 'running' | 'error' | 'not_installed'
   url: string | null

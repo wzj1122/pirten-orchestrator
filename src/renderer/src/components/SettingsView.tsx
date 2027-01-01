@@ -95,6 +95,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [diskUsage, setDiskUsage] = useState<DiskUsageReport | null>(null)
   const [loadingDisk, setLoadingDisk] = useState(false)
   const [cleaningDisk, setCleaningDisk] = useState(false)
+  const [resettingSettings, setResettingSettings] = useState(false)
 
   const [dirDrafts, setDirDrafts] = useState({
     defaultWorkspaceDir: settings.defaultWorkspaceDir ?? '',
@@ -1069,13 +1070,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   清理已合并/孤立 Worktree
                 </Button>
-                <Button
-                  size="small"
-                  loading={cleaningDisk}
-                  onClick={() => void handleCleanDisk({ cleanOldLogs: true })}
+                <Popconfirm
+                  title="确认清空旧日志？"
+                  description="清空后将无法提供历史运行日志排查问题。"
+                  okText="确认清空"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => void handleCleanDisk({ cleanOldLogs: true })}
                 >
-                  清空旧日志
-                </Button>
+                  <Button
+                    size="small"
+                    loading={cleaningDisk}
+                  >
+                    清空旧日志
+                  </Button>
+                </Popconfirm>
               </Space>
             </div>
 
@@ -1113,6 +1122,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   导入配置 (JSON)
                 </Button>
+              </Space>
+            </div>
+
+            <div className="panel-surface" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <strong style={{ fontSize: 14 }}>重置设置与初始化</strong>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                重置前建议先点击上方「导出配置 (JSON)」备份当前设置；重置不会删除已登录的 Pirten 账号、调度模型与历史对话记录。
+              </div>
+              <Space size={8} wrap>
+                <Popconfirm
+                  title="确认重置所有软件设置？"
+                  description="将恢复默认 CLI 与路径、默认模型与推理强度、交接阈值、账号分配策略、工作区目录及 Magpie 开关，保留已登录账号、调度模型与历史对话。"
+                  okText="确认重置"
+                  cancelText="取消"
+                  onConfirm={() => {
+                    setResettingSettings(true)
+                    void window.pirtenApi
+                      .resetSettings({ resetDshHome: false, reopenOnboarding: false })
+                      .then((res) => {
+                        if (res.ok) {
+                          onRefreshEnv()
+                          refreshDiskUsage()
+                          message.success('已重置所有软件设置，并自动匹配本机已安装的默认 CLI。')
+                        } else {
+                          message.error(`重置失败：${res.error ?? '未知错误'}`)
+                        }
+                      })
+                      .finally(() => setResettingSettings(false))
+                  }}
+                >
+                  <Button
+                    size="small"
+                    icon={<RotateCcw size={12} />}
+                    loading={resettingSettings}
+                  >
+                    重置所有软件设置
+                  </Button>
+                </Popconfirm>
+                <Popconfirm
+                  title="确认重置设置并重新初始化？"
+                  description="将重置所有软件设置、清空并重建隔离 DSH 运行目录，并重新打开新手引导向导以检查/重装 DSH 与编程 CLI。已登录账号、调度模型与历史对话会保留。"
+                  okText="确认重置并初始化"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => {
+                    setResettingSettings(true)
+                    void window.pirtenApi
+                      .resetSettings({ resetDshHome: true, reopenOnboarding: true })
+                      .then((res) => {
+                        if (res.ok) {
+                          onRefreshEnv()
+                          refreshDiskUsage()
+                          message.success('已完成重置与初始化，正在打开新手引导。')
+                          onOpenOnboarding?.()
+                        } else {
+                          message.error(`重置失败：${res.error ?? '未知错误'}`)
+                        }
+                      })
+                      .finally(() => setResettingSettings(false))
+                  }}
+                >
+                  <Button
+                    size="small"
+                    danger
+                    icon={<RotateCcw size={12} />}
+                    loading={resettingSettings}
+                  >
+                    重置设置并重新初始化（含隔离 DSH）
+                  </Button>
+                </Popconfirm>
               </Space>
             </div>
           </>

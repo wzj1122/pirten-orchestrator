@@ -11,6 +11,7 @@ import type {
   AutoSetupResult,
   BatchUpdateVendorInput,
   CliInstallLogEvent,
+  CliType,
   CreateAccountInput,
   CreateManualTaskInput,
   CreateSupervisorInput,
@@ -25,6 +26,8 @@ import type {
   InstallTarget,
   OpenPirtenAuthInput,
   PlanRunInput,
+  ResetSettingsOptions,
+  ResetSettingsResult,
   SendVerifyCodeInput,
   UpdateAccountInput,
   UpdateSupervisorInput,
@@ -426,6 +429,40 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     }
     return next
   })
+  ipcMain.handle(
+    IPC.SETTINGS_RESET,
+    async (_evt, options?: ResetSettingsOptions): Promise<ResetSettingsResult> => {
+      try {
+        const env = await adapters.checkEnvironment({
+          codexBinaryPath: '',
+          opencodeBinaryPath: '',
+          geminiBinaryPath: ''
+        })
+        const installedTypes = env.adapters.filter((a) => a.available).map((a) => a.type)
+        const priority: CliType[] = ['codex', 'gemini-cli', 'opencode']
+        const detectedDefaultCli = priority.find((c) => installedTypes.includes(c)) ?? 'codex'
+
+        const next = repos.resetSettings({
+          keepOnboardingCompleted: !options?.reopenOnboarding,
+          detectedDefaultCli
+        })
+        setAutoUpdaterPrerelease(resolveAllowPrerelease(next.receiveBetaUpdates))
+        if (options?.resetDshHome) {
+          await dshRuntime.resetHome().catch(() => {})
+        } else {
+          void dshRuntime.restart()
+        }
+        broadcastState(buildSnapshot())
+        return { ok: true, settings: next, dshReset: Boolean(options?.resetDshHome) }
+      } catch (err) {
+        return {
+          ok: false,
+          settings: repos.getSettings(),
+          error: err instanceof Error ? err.message : String(err)
+        }
+      }
+    }
+  )
   ipcMain.handle(IPC.SYSTEM_CHECK_ENV, async () => {
     const s = repos.getSettings()
     const env = await adapters.checkEnvironment({
@@ -519,9 +556,30 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       broadcastInstallLog({ cliType: target, chunk })
     })
     if (result.ok) {
-      if (target === 'codex') repos.updateSettings({ codexBinaryPath: '' })
-      else if (target === 'opencode') repos.updateSettings({ opencodeBinaryPath: '' })
-      else if (target === 'gemini-cli') repos.updateSettings({ geminiBinaryPath: '' })
+      const current = repos.getSettings()
+      const patch: Partial<AppSettings> = {}
+      if (target === 'codex') patch.codexBinaryPath = ''
+      else if (target === 'opencode') patch.opencodeBinaryPath = ''
+      else if (target === 'gemini-cli') patch.geminiBinaryPath = ''
+
+      if (target === 'opencode' && current.geminiCliPreference === 'opencode') {
+        patch.geminiCliPreference = 'gemini-cli'
+      }
+      if (current.defaultCliType === target) {
+        const env = await adapters.checkEnvironment({
+          codexBinaryPath: target === 'codex' ? '' : current.codexBinaryPath,
+          opencodeBinaryPath: target === 'opencode' ? '' : current.opencodeBinaryPath,
+          geminiBinaryPath: target === 'gemini-cli' ? '' : current.geminiBinaryPath
+        })
+        const available = env.adapters
+          .filter((a) => a.available && a.type !== target)
+          .map((a) => a.type)
+        const priority: CliType[] = ['codex', 'gemini-cli', 'opencode']
+        patch.defaultCliType = priority.find((c) => available.includes(c)) ?? 'codex'
+      }
+      if (Object.keys(patch).length > 0) {
+        repos.updateSettings(patch)
+      }
       broadcastState(buildSnapshot())
     }
     broadcastInstallLog({

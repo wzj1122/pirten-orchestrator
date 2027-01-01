@@ -58,6 +58,7 @@ export const IPC = {
   GIT_CLEANUP_WORKTREE: 'git:cleanup-worktree',
 
   SETTINGS_UPDATE: 'settings:update',
+  SETTINGS_RESET: 'settings:reset',
 
   SYSTEM_CHECK_ENV: 'system:check-env',
   SYSTEM_CHECK_CLI_UPDATES: 'system:check-cli-updates',

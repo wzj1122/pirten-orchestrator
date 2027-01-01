@@ -1642,4 +1642,26 @@ export class Repositories {
     this.db.persist()
     return this.getSettings()
   }
+
+  resetSettings(options?: {
+    keepOnboardingCompleted?: boolean
+    detectedDefaultCli?: CliType
+  }): AppSettings {
+    this.db.raw.run('DELETE FROM settings')
+    const defaults = defaultSettings()
+    const overrides: Partial<AppSettings> = {
+      onboardingCompleted: Boolean(options?.keepOnboardingCompleted),
+      defaultCliType: options?.detectedDefaultCli ?? defaults.defaultCliType
+    }
+    for (const [key, value] of Object.entries(overrides)) {
+      if (value === undefined) continue
+      this.db.raw.run(
+        `INSERT INTO settings (key, value_json) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`,
+        [key, JSON.stringify(value)]
+      )
+    }
+    this.db.persist()
+    return this.getSettings()
+  }
 }
