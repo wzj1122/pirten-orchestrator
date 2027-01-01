@@ -1,4 +1,10 @@
-import type { AccountWithSecret, CliType, ReasoningEffort, SessionEventKind } from '@shared/types'
+import type {
+  AccountWithSecret,
+  CliType,
+  CodexApprovalPolicy,
+  ReasoningEffort,
+  SessionEventKind
+} from '@shared/types'
 
 export interface NormalizedCliEvent {
   kind: SessionEventKind
@@ -18,6 +24,8 @@ export interface NormalizedCliEvent {
   isRateLimit429?: boolean
   isDailyLimit?: boolean
   isTransientError?: boolean
+  isPolicyOrSecretBlock?: boolean
+  isSessionLimitOrCompactError?: boolean
 }
 
 export interface AdapterEnvCheck {
@@ -31,6 +39,7 @@ export interface PrepareHomeOptions {
   account: AccountWithSecret
   workerDir: string
   reasoningEffort?: ReasoningEffort
+  approvalPolicy?: CodexApprovalPolicy
 }
 
 export interface PreparedHome {
@@ -45,6 +54,7 @@ export interface RunTurnOptions {
   prompt: string
   externalSessionId: string | null
   enableBwrapOnLinux: boolean
+  approvalPolicy?: CodexApprovalPolicy
   signal?: AbortSignal
 }
 
@@ -64,6 +74,8 @@ export interface RunTurnResult {
   sawRateLimit429: boolean
   sawDailyLimit: boolean
   sawTransientError: boolean
+  sawPolicyOrSecretBlock?: boolean
+  sawSessionLimitOrCompactError?: boolean
   authoritativeMetrics?: AuthoritativeSessionMetrics
 }
 

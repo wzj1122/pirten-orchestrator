@@ -69,6 +69,8 @@ function defaultSettings(): AppSettings {
     minAssistantTurns: MIN_PASSING_ASSISTANT_TURNS,
     planFirstUserTurn: true,
     singleAccountPerRun: false,
+    codexApprovalPolicy: 'never',
+    maxConsecutiveRetries: 3,
     accountSelectionStrategy: 'pass-rate',
     defaultManualAccountId: null,
     enableBwrapOnLinux: false,
@@ -120,14 +122,14 @@ export class Repositories {
   // --- Accounts ---
   listAccounts(activeCounts: Map<string, number> = new Map()): AccountRecord[] {
     const rows = this.queryAll<Record<string, SqlValue>>(
-      'SELECT * FROM accounts ORDER BY created_at ASC'
+      'SELECT * FROM accounts ORDER BY created_at ASC, rowid ASC'
     )
     return rows.map((row) => this.mapAccountPublic(row, activeCounts.get(String(row.id)) ?? 0))
   }
 
   listAccountsWithSecrets(activeCounts: Map<string, number> = new Map()): AccountWithSecret[] {
     const rows = this.queryAll<Record<string, SqlValue>>(
-      'SELECT * FROM accounts ORDER BY created_at ASC'
+      'SELECT * FROM accounts ORDER BY created_at ASC, rowid ASC'
     )
     return rows.map((row) => this.mapAccountWithSecret(row, activeCounts.get(String(row.id)) ?? 0))
   }

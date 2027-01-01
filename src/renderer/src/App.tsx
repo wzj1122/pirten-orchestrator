@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Button, Checkbox, Modal, Radio, Space, message, notification } from 'antd'
 import { BookOpen, Bot, Cpu, KeyRound, MessageSquare, Settings, ShieldAlert, ShieldCheck } from 'lucide-react'
-import { PIRTEN_HARD_MAX_INPUT_TOKENS, PIRTEN_HARD_MAX_TURNS } from '@shared/pirten-rules'
+import {
+  getModelContextLimits,
+  PIRTEN_HARD_MAX_TURNS
+} from '@shared/pirten-rules'
 import type {
   AppSnapshot,
   CloseBehavior,
@@ -282,10 +285,22 @@ export default function App() {
                 </div>
                 <div>
                   交接 {snapshot.settings.handoffTurnThreshold} 轮 /{' '}
-                  {Math.round(snapshot.settings.handoffTokenThreshold / 1000)}K
+                  {Math.round(
+                    getModelContextLimits(
+                      snapshot.settings.defaultWorkerModel,
+                      snapshot.settings.handoffTokenThreshold
+                    ).handoffTokens / 1000
+                  )}K
                 </div>
                 <div>
-                  硬上限 {PIRTEN_HARD_MAX_TURNS} 轮 / {Math.round(PIRTEN_HARD_MAX_INPUT_TOKENS / 1000)}K
+                  硬上限 80/{PIRTEN_HARD_MAX_TURNS} 轮 /{' '}
+                  {(() => {
+                    const max = getModelContextLimits(
+                      snapshot.settings.defaultWorkerModel,
+                      snapshot.settings.handoffTokenThreshold
+                    ).hardMaxTokens
+                    return max >= 1_000_000 ? `${max / 1_000_000}M` : `${Math.round(max / 1000)}K`
+                  })()}
                 </div>
               </div>
             </div>

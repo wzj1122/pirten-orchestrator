@@ -26,6 +26,7 @@ import type {
   InstallTarget,
   OpenPirtenAuthInput,
   PlanRunInput,
+  RescuableSummary,
   ResetSettingsOptions,
   ResetSettingsResult,
   SendVerifyCodeInput,
@@ -254,6 +255,50 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     return details
   })
   ipcMain.handle(
+    IPC.PIRTEN_GET_RESCUABLE_SUMMARY,
+    async (): Promise<RescuableSummary> => {
+      const byConversationId: Record<string, number> = {}
+      const byTaskId: Record<string, number> = {}
+      let totalRescuable = 0
+      try {
+        const accounts = repos.listAccountsWithSecrets().filter((a) => a.enabled && a.authToken)
+        const allSessions = repos.listSessions()
+        const tasksById = new Map(repos.listTasks().map((t) => [t.id, t]))
+        for (const acc of accounts) {
+          let details
+          try {
+            details = await fetchPirtenQualityDetails(acc.id, acc.name, acc.authToken!)
+          } catch {
+            continue
+          }
+          const localSessions = allSessions.filter(
+            (s) => s.accountId === acc.id && s.externalSessionId
+          )
+          for (const item of details.sessions) {
+            if (!item.inCoolingWindow || item.verdict === 'pass' || !item.recordedAtMs) continue
+            const candidate = localSessions
+              .filter((s) => Math.abs(s.startedAt - item.recordedAtMs!) <= 20 * 60_000)
+              .sort(
+                (a, b) =>
+                  Math.abs(a.startedAt - item.recordedAtMs!) -
+                  Math.abs(b.startedAt - item.recordedAtMs!)
+              )[0]
+            if (!candidate) continue
+            totalRescuable++
+            byTaskId[candidate.taskId] = (byTaskId[candidate.taskId] ?? 0) + 1
+            const convId = tasksById.get(candidate.taskId)?.conversationId
+            if (convId) {
+              byConversationId[convId] = (byConversationId[convId] ?? 0) + 1
+            }
+          }
+        }
+      } catch {
+        // Never block delete/cleanup dialogs if upstream quality endpoint is unreachable
+      }
+      return { totalRescuable, byConversationId, byTaskId }
+    }
+  )
+  ipcMain.handle(
     IPC.PIRTEN_RESCUE_SESSION,
     async (_evt, input: { accountId: string; taskId?: string; externalSessionId: string }) => {
       const res = await engine.rescueSession(input)
@@ -353,6 +398,14 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   )
   ipcMain.handle(IPC.ORCHESTRATOR_ATTACH_TERMINAL, (_evt, taskId: string) =>
     engine.attachExternalTerminal(taskId)
+  )
+  ipcMain.handle(IPC.ORCHESTRATOR_GET_RESUME_COMMAND, (_evt, taskId: string) =>
+    engine.getExternalResumeCommand(taskId)
+  )
+  ipcMain.handle(
+    IPC.ORCHESTRATOR_CONTINUE_WITH_CLI,
+    (_evt, input: { taskId: string; cliType: CliType }) =>
+      engine.continueTaskWithCli(input.taskId, input.cliType)
   )
   ipcMain.handle(IPC.ORCHESTRATOR_GET_RUN_MESSAGES, (_evt, runId: string) =>
     repos.listRunMessages(runId)
@@ -591,6 +644,59 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     })
     return result
   })
+  ipcMain.handle(
+    IPC.SYSTEM_REINSTALL_CLI,
+    async (_evt, targets: InstallTarget[], options?: InstallOptions) => {
+      const results: Record<string, { ok: boolean; error?: string }> = {}
+      const includesDsh = targets.includes('dsh')
+      if (includesDsh) {
+        await dshRuntime.stop().catch(() => {})
+      }
+      for (const target of targets) {
+        broadcastInstallLog({
+          cliType: target,
+          chunk: `\n[REINSTALL] 正在卸载 ${target}…\n`
+        })
+        await uninstallPackageGlobally(target, (chunk) => {
+          broadcastInstallLog({ cliType: target, chunk })
+        })
+        broadcastInstallLog({
+          cliType: target,
+          chunk: `\n[REINSTALL] 正在重新安装 ${target}…\n`
+        })
+        const installRes = await installPackageGlobally(
+          target,
+          (chunk) => {
+            broadcastInstallLog({ cliType: target, chunk })
+          },
+          options
+        )
+        results[target] = { ok: installRes.ok, error: installRes.error }
+        if (installRes.ok && target !== 'dsh') {
+          if (target === 'codex') {
+            repos.updateSettings({ codexBinaryPath: installRes.resolvedPath ?? '' })
+          } else if (target === 'opencode') {
+            repos.updateSettings({ opencodeBinaryPath: installRes.resolvedPath ?? '' })
+          } else if (target === 'gemini-cli') {
+            repos.updateSettings({ geminiBinaryPath: installRes.resolvedPath ?? '' })
+          }
+        }
+        broadcastInstallLog({
+          cliType: target,
+          chunk: '',
+          done: true,
+          success: installRes.ok,
+          error: installRes.error
+        })
+      }
+      if (includesDsh && results.dsh?.ok) {
+        void dshRuntime.restart()
+      }
+      broadcastState(buildSnapshot())
+      const allOk = targets.every((t) => results[t]?.ok)
+      return { ok: allOk, results }
+    }
+  )
   ipcMain.handle(IPC.SYSTEM_AUTO_SETUP, async (_evt, input: AutoSetupInput): Promise<AutoSetupResult> => {
     const selectedCli = input.selectedCli
     const log = (cliType: InstallTarget, chunk: string) => broadcastInstallLog({ cliType, chunk })
@@ -1004,6 +1110,11 @@ export function registerIpcHandlers(deps: IpcDeps): void {
         workspaceDir: input.workspaceDir
       })
     }
+  )
+  ipcMain.handle(
+    IPC.DSH_RENAME_CONVERSATION,
+    (_evt, input: { conversationId: string; title: string }) =>
+      dshRuntime.renameConversation(input.conversationId, input.title)
   )
   ipcMain.handle(IPC.DSH_DELETE_CONVERSATION, (_evt, id: string) =>
     repos.deleteDshConversation(id)

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Button, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
+import { Button, Checkbox, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
 import {
   Compass,
   Download,
@@ -24,6 +24,7 @@ import type {
   CliType,
   CliUpdateInfo,
   CloseBehavior,
+  CodexApprovalPolicy,
   DiskUsageReport,
   EnvironmentCheckResult,
   InstallOptions,
@@ -96,6 +97,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [loadingDisk, setLoadingDisk] = useState(false)
   const [cleaningDisk, setCleaningDisk] = useState(false)
   const [resettingSettings, setResettingSettings] = useState(false)
+  const [reinstallModalOpen, setReinstallModalOpen] = useState(false)
+  const [reinstallTargets, setReinstallTargets] = useState<InstallTarget[]>([])
+  const [reinstalling, setReinstalling] = useState(false)
 
   const [dirDrafts, setDirDrafts] = useState({
     defaultWorkspaceDir: settings.defaultWorkspaceDir ?? '',
@@ -879,6 +883,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     ]}
                   />
                 </div>
+                <div>
+                  <div className="field-label">Codex 审批策略</div>
+                  <Select
+                    style={{ width: '100%' }}
+                    value={(settings.codexApprovalPolicy ?? 'never') as CodexApprovalPolicy}
+                    onChange={(v) => void update({ codexApprovalPolicy: v })}
+                    options={[
+                      { value: 'never', label: '自动免审批（推荐，保留 workspace-write 沙箱）' },
+                      { value: 'on-failure', label: '仅失败时请求审批' },
+                      { value: 'on-request', label: '按需人工审批（非交互下可能被拒）' }
+                    ]}
+                  />
+                </div>
+                <div>
+                  <div className="field-label">单任务连续中断重试上限</div>
+                  <InputNumber
+                    style={{ width: '100%' }}
+                    min={0}
+                    max={10}
+                    value={settings.maxConsecutiveRetries ?? 3}
+                    onChange={(v) => {
+                      if (typeof v === 'number') void update({ maxConsecutiveRetries: v })
+                    }}
+                  />
+                </div>
                 {settings.accountSelectionStrategy === 'manual' && (
                   <div>
                     <div className="field-label">默认手动账号（对话未单独指定时使用）</div>
@@ -1066,7 +1095,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   size="small"
                   loading={cleaningDisk}
                   disabled={!diskUsage || diskUsage.cleanableWorktreesCount === 0}
-                  onClick={() => void handleCleanDisk({ cleanMergedWorktrees: true })}
+                  onClick={() => {
+                    void window.pirtenApi
+                      .getRescuableSummary()
+                      .then((summary) => {
+                        const warn =
+                          summary.totalRescuable > 0
+                            ? `检测到当前共有 ${summary.totalRescuable} 条处于 24 小时冷静期内、仍可「一键补救」的未通过会话。清理 Worktree 可能导致对应会话缺少工作区上下文，建议先前往「质量与补救」处理后再清理。`
+                            : '将清理所有已合并或孤立的 Git Worktree 目录，不影响正在运行的任务。'
+                        Modal.confirm({
+                          title: summary.totalRescuable > 0 ? '清理前提醒：存在可补救会话' : '确认清理已合并/孤立 Worktree？',
+                          content: warn,
+                          okText: '确认清理',
+                          cancelText: '取消',
+                          okButtonProps: { danger: summary.totalRescuable > 0 },
+                          onOk: () => handleCleanDisk({ cleanMergedWorktrees: true })
+                        })
+                      })
+                      .catch(() => {
+                        void handleCleanDisk({ cleanMergedWorktrees: true })
+                      })
+                  }}
                 >
                   清理已合并/孤立 Worktree
                 </Button>
@@ -1126,14 +1175,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <div className="panel-surface" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <strong style={{ fontSize: 14 }}>重置设置与初始化</strong>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <strong style={{ fontSize: 14 }}>重置设置与初始化</strong>
+                <Button
+                  size="small"
+                  icon={<Download size={12} />}
+                  onClick={() => {
+                    void window.pirtenApi.exportConfig().then((res) => {
+                      if (res.ok && res.filePath) message.success(`已导出配置备份：${res.filePath}`)
+                      else if (res.error) message.error(`导出失败：${res.error}`)
+                    })
+                  }}
+                >
+                  先导出配置备份
+                </Button>
+              </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                重置前建议先点击上方「导出配置 (JSON)」备份当前设置；重置不会删除已登录的 Pirten 账号、调度模型与历史对话记录。
+                重置前建议先导出配置备份；所有重置选项均保留已登录的 Pirten 账号、调度模型与历史对话记录。
               </div>
               <Space size={8} wrap>
                 <Popconfirm
                   title="确认重置所有软件设置？"
-                  description="将恢复默认 CLI 与路径、默认模型与推理强度、交接阈值、账号分配策略、工作区目录及 Magpie 开关，保留已登录账号、调度模型与历史对话。"
+                  description="将恢复默认 CLI 与路径、默认模型与推理强度、交接阈值（60 轮 / 175K）、审批策略、账号分配策略、工作区目录及 Magpie 开关，保留已登录账号、调度模型与历史对话。"
                   okText="确认重置"
                   cancelText="取消"
                   onConfirm={() => {
@@ -1160,6 +1223,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     重置所有软件设置
                   </Button>
                 </Popconfirm>
+                <Button
+                  size="small"
+                  icon={<RefreshCw size={12} />}
+                  onClick={() => {
+                    const preselected: InstallTarget[] = []
+                    if (envCheck?.dsh.available) preselected.push('dsh')
+                    for (const a of envCheck?.adapters ?? []) {
+                      if (a.available) preselected.push(a.type)
+                    }
+                    setReinstallTargets(preselected.length > 0 ? preselected : ['dsh', 'codex'])
+                    setReinstallModalOpen(true)
+                  }}
+                >
+                  重置核心组件（卸载并重装）
+                </Button>
                 <Popconfirm
                   title="确认重置设置并重新初始化？"
                   description="将重置所有软件设置、清空并重建隔离 DSH 运行目录，并重新打开新手引导向导以检查/重装 DSH 与编程 CLI。已登录账号、调度模型与历史对话会保留。"
@@ -1189,11 +1267,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     icon={<RotateCcw size={12} />}
                     loading={resettingSettings}
                   >
-                    重置设置并重新初始化（含隔离 DSH）
+                    全部重置并重新初始化（含隔离 DSH）
                   </Button>
                 </Popconfirm>
               </Space>
             </div>
+            <Modal
+              title="选择要重置（卸载并重装）的核心组件"
+              open={reinstallModalOpen}
+              okText="开始卸载并重装"
+              cancelText="取消"
+              confirmLoading={reinstalling}
+              okButtonProps={{ danger: true, disabled: reinstallTargets.length === 0 }}
+              onCancel={() => setReinstallModalOpen(false)}
+              onOk={() => {
+                setReinstalling(true)
+                setReinstallModalOpen(false)
+                setSection('runtime')
+                void window.pirtenApi
+                  .reinstallClis(reinstallTargets, getInstallOptions())
+                  .then((res) => {
+                    onRefreshEnv()
+                    if (res.ok) message.success('所选核心组件已完成卸载并重新安装。')
+                    else message.warning('部分组件重装未成功，请查看操作日志。')
+                  })
+                  .finally(() => setReinstalling(false))
+              }}
+            >
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 12 }}>
+                勾选的组件将按顺序执行全局卸载并重新安装，进度会显示在「核心组件与 CLI → 操作日志」中。
+              </div>
+              <Checkbox.Group
+                value={reinstallTargets}
+                onChange={(vals) => setReinstallTargets(vals as InstallTarget[])}
+                style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+              >
+                <Checkbox value="dsh">DSH（@deepseek-ai/dsh）</Checkbox>
+                <Checkbox value="codex">Codex CLI（@openai/codex）</Checkbox>
+                <Checkbox value="opencode">OpenCode（opencode-ai）</Checkbox>
+                <Checkbox value="gemini-cli">Gemini CLI（@google/gemini-cli）</Checkbox>
+              </Checkbox.Group>
+            </Modal>
           </>
         )}
       </div>

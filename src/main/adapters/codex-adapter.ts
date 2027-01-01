@@ -34,6 +34,7 @@ export function buildCodexConfigToml(account: {
   apiKey: string
   reasoningEffort?: string
   supportsWebsockets?: boolean
+  approvalPolicy?: 'never' | 'on-failure' | 'on-request'
 }): string {
   const isLocalHttp = /^http:\/\/(127\.0\.0\.1|localhost)/i.test(account.baseUrl)
   // Defensive strip: never send a Magpie numbered prefix (e.g. pirten-1/) directly to api.pirten.com
@@ -44,6 +45,7 @@ export function buildCodexConfigToml(account: {
   const apiKey = escapeTomlString(account.apiKey)
   const modelsUrl = escapeTomlString(`${account.baseUrl.replace(/\/+$/, '')}/models`)
   const effort = escapeTomlString(account.reasoningEffort || 'medium')
+  const approvalPolicy = escapeTomlString(account.approvalPolicy || 'never')
   const useWs = account.supportsWebsockets ?? !isLocalHttp
 
   return [
@@ -52,7 +54,7 @@ export function buildCodexConfigToml(account: {
     `review_model = "${model}"`,
     'web_search = "live"',
     'approvals_reviewer = "user"',
-    'approval_policy = "never"',
+    `approval_policy = "${approvalPolicy}"`,
     ...(useWs ? [`experimental_realtime_ws_base_url = "${wsBaseUrl}"`] : []),
     `model_reasoning_effort = "${effort}"`,
     '',
@@ -73,6 +75,7 @@ export function buildCodexConfigToml(account: {
     'api_key_model_discovery = true',
     'image_generation = true',
     'goals = true',
+    'multi_agent_v2 = false',
     ...(useWs ? ['responses_websockets_v2 = true'] : []),
     ''
   ].join('\n')
@@ -82,6 +85,8 @@ function detectRateOrLimitFlags(text: string): {
   isRateLimit429: boolean
   isDailyLimit: boolean
   isTransientError: boolean
+  isPolicyOrSecretBlock: boolean
+  isSessionLimitOrCompactError: boolean
 } {
   const isDailyLimit = /daily.*(limit|allowance|quota)|额度已用完|今日.*上限/i.test(text)
   const isRateLimit429 = /\b429\b|rate[_ -]?limit|too many requests|concurrency/i.test(text)
@@ -89,7 +94,21 @@ function detectRateOrLimitFlags(text: string): {
     /\b(502|503|504|520|522|524)\b|econnreset|etimedout|socket hang up|overloaded|degraded|temporar/i.test(
       text
     )
-  return { isRateLimit429, isDailyLimit, isTransientError }
+  const isPolicyOrSecretBlock =
+    /疑似真实密钥|敏感内容|invalid_vault_reference|sealed subagent task|本站只收文本|账号.*停用|account.*suspend/i.test(
+      text
+    )
+  const isSessionLimitOrCompactError =
+    /assistant_turns_limit|已达\s*(?:80|95|100)\s*轮|approaching the context limit|start a new session to continue|rotate_required|本站不支持上下文压缩/i.test(
+      text
+    )
+  return {
+    isRateLimit429,
+    isDailyLimit,
+    isTransientError,
+    isPolicyOrSecretBlock,
+    isSessionLimitOrCompactError
+  }
 }
 
 /**
@@ -556,7 +575,8 @@ export class CodexAdapter implements CliAdapter {
       baseUrl: options.account.baseUrl,
       wsBaseUrl: options.account.wsBaseUrl,
       apiKey: options.account.apiKey,
-      reasoningEffort: options.reasoningEffort
+      reasoningEffort: options.reasoningEffort,
+      approvalPolicy: options.approvalPolicy
     })
     fs.writeFileSync(configPath, toml, { mode: 0o600 })
     return {
@@ -572,6 +592,7 @@ export class CodexAdapter implements CliAdapter {
     onEvent: (event: NormalizedCliEvent) => void
   ): Promise<RunTurnResult> {
     const bin = (await resolveCliBinary('codex', options.binaryPath)) ?? (options.binaryPath.trim() || 'codex')
+    const approvalPolicy = options.approvalPolicy ?? 'never'
     const baseArgs = options.externalSessionId
       ? [
           'exec',
@@ -582,7 +603,7 @@ export class CodexAdapter implements CliAdapter {
           '-c',
           'sandbox_mode="workspace-write"',
           '-c',
-          'approval_policy="never"',
+          `approval_policy="${approvalPolicy}"`,
           options.prompt
         ]
       : [
@@ -591,7 +612,7 @@ export class CodexAdapter implements CliAdapter {
           '-s',
           'workspace-write',
           '-c',
-          'approval_policy="never"',
+          `approval_policy="${approvalPolicy}"`,
           '--skip-git-repo-check',
           options.prompt
         ]
@@ -651,6 +672,8 @@ export class CodexAdapter implements CliAdapter {
       let sawRateLimit429 = false
       let sawDailyLimit = false
       let sawTransientError = false
+      let sawPolicyOrSecretBlock = false
+      let sawSessionLimitOrCompactError = false
       let lastRolloutSyncMs = 0
       let hasRolloutSync = false
       let lastSyncedKey = ''
@@ -700,6 +723,8 @@ export class CodexAdapter implements CliAdapter {
         if (evt.isRateLimit429) sawRateLimit429 = true
         if (evt.isDailyLimit) sawDailyLimit = true
         if (evt.isTransientError) sawTransientError = true
+        if (evt.isPolicyOrSecretBlock) sawPolicyOrSecretBlock = true
+        if (evt.isSessionLimitOrCompactError) sawSessionLimitOrCompactError = true
         if (evt.kind === 'error') lastError = evt.summary
 
         // Keep UI turn, context, output & speed metrics aligned with the real rollout JSONL in real time
@@ -742,7 +767,15 @@ export class CodexAdapter implements CliAdapter {
           if (flags.isRateLimit429) sawRateLimit429 = true
           if (flags.isDailyLimit) sawDailyLimit = true
           if (flags.isTransientError) sawTransientError = true
-          if (flags.isRateLimit429 || flags.isDailyLimit || flags.isTransientError) {
+          if (flags.isPolicyOrSecretBlock) sawPolicyOrSecretBlock = true
+          if (flags.isSessionLimitOrCompactError) sawSessionLimitOrCompactError = true
+          if (
+            flags.isRateLimit429 ||
+            flags.isDailyLimit ||
+            flags.isTransientError ||
+            flags.isPolicyOrSecretBlock ||
+            flags.isSessionLimitOrCompactError
+          ) {
             lastError = line.trim().slice(0, 300)
             onEvent({
               kind: 'error',
@@ -764,7 +797,9 @@ export class CodexAdapter implements CliAdapter {
           lastError: msg,
           sawRateLimit429,
           sawDailyLimit,
-          sawTransientError
+          sawTransientError,
+          sawPolicyOrSecretBlock,
+          sawSessionLimitOrCompactError
         })
       })
 
@@ -777,6 +812,8 @@ export class CodexAdapter implements CliAdapter {
           if (flags.isRateLimit429) sawRateLimit429 = true
           if (flags.isDailyLimit) sawDailyLimit = true
           if (flags.isTransientError) sawTransientError = true
+          if (flags.isPolicyOrSecretBlock) sawPolicyOrSecretBlock = true
+          if (flags.isSessionLimitOrCompactError) sawSessionLimitOrCompactError = true
           if (code !== 0 && !lastError) {
             lastError = stderrBuffer.trim().slice(0, 300)
           }
@@ -803,6 +840,8 @@ export class CodexAdapter implements CliAdapter {
           sawRateLimit429,
           sawDailyLimit,
           sawTransientError,
+          sawPolicyOrSecretBlock,
+          sawSessionLimitOrCompactError,
           authoritativeMetrics
         })
       })

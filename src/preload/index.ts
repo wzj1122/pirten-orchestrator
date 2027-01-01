@@ -12,6 +12,7 @@ import type {
   CliInstallLogEvent,
   CliInstallResult,
   CliUpdateInfo,
+  CliType,
   CloseBehavior,
   CloseRequestEvent,
   ConnectionTestResult,
@@ -46,6 +47,7 @@ import type {
   PirtenSyncResult,
   PlanRunInput,
   RescueSessionResult,
+  RescuableSummary,
   ResetSettingsOptions,
   ResetSettingsResult,
   RunMessage,
@@ -84,6 +86,7 @@ export interface PirtenApi {
   openGithubBind(): Promise<{ ok: boolean; error?: string }>
   getPirtenModelStatus(): Promise<PirtenModelStatusSnapshot>
   getPirtenQualityDetails(accountId: string): Promise<PirtenQualityDetails>
+  getRescuableSummary(): Promise<RescuableSummary>
   rescuePirtenSession(input: {
     accountId: string
     taskId?: string
@@ -114,6 +117,8 @@ export interface PirtenApi {
   triggerHandoff(taskId: string): Promise<void>
   getSessionEvents(sessionId: string): Promise<SessionEvent[]>
   attachTerminal(taskId: string): Promise<string>
+  getResumeCommand(taskId: string): Promise<string>
+  continueTaskWithCli(input: { taskId: string; cliType: CliType }): Promise<TaskRecord>
   getRunMessages(runId: string): Promise<RunMessage[]>
   sendSupervisorChat(runId: string, content: string): Promise<RunMessage>
   inspectRun(runId: string): Promise<RunMessage>
@@ -142,6 +147,10 @@ export interface PirtenApi {
   testMirrors(): Promise<MirrorSpeedTestResult>
   installCli(target: InstallTarget, options?: InstallOptions): Promise<CliInstallResult>
   uninstallCli(target: InstallTarget): Promise<CliInstallResult>
+  reinstallClis(
+    targets: InstallTarget[],
+    options?: InstallOptions
+  ): Promise<{ ok: boolean; results: Record<string, { ok: boolean; error?: string }> }>
   runAutoSetup(input: AutoSetupInput): Promise<AutoSetupResult>
   pickDirectory(): Promise<string | null>
   pickFiles(): Promise<string[]>
@@ -153,6 +162,7 @@ export interface PirtenApi {
   dshResetHome(): Promise<DshRuntimeState>
   dshListConversations(query?: string): Promise<DshConversation[]>
   dshCreateConversation(input?: string | { title?: string; workspaceDir?: string | null }): Promise<DshConversation>
+  dshRenameConversation(input: { conversationId: string; title: string }): Promise<DshConversation>
   dshDeleteConversation(id: string): Promise<void>
   dshGetMessages(conversationId: string): Promise<DshMessageItem[]>
   dshSendQuery(input: {
@@ -201,6 +211,7 @@ const api: PirtenApi = {
   getPirtenModelStatus: () => ipcRenderer.invoke(IPC.PIRTEN_GET_MODEL_STATUS),
   getPirtenQualityDetails: (accountId) =>
     ipcRenderer.invoke(IPC.PIRTEN_GET_QUALITY_DETAILS, accountId),
+  getRescuableSummary: () => ipcRenderer.invoke(IPC.PIRTEN_GET_RESCUABLE_SUMMARY),
   rescuePirtenSession: (input) => ipcRenderer.invoke(IPC.PIRTEN_RESCUE_SESSION, input),
 
   createSupervisor: (input) => ipcRenderer.invoke(IPC.SUPERVISOR_CREATE, input),
@@ -229,6 +240,8 @@ const api: PirtenApi = {
   getSessionEvents: (sessionId) =>
     ipcRenderer.invoke(IPC.ORCHESTRATOR_GET_SESSION_EVENTS, sessionId),
   attachTerminal: (taskId) => ipcRenderer.invoke(IPC.ORCHESTRATOR_ATTACH_TERMINAL, taskId),
+  getResumeCommand: (taskId) => ipcRenderer.invoke(IPC.ORCHESTRATOR_GET_RESUME_COMMAND, taskId),
+  continueTaskWithCli: (input) => ipcRenderer.invoke(IPC.ORCHESTRATOR_CONTINUE_WITH_CLI, input),
   getRunMessages: (runId) => ipcRenderer.invoke(IPC.ORCHESTRATOR_GET_RUN_MESSAGES, runId),
   sendSupervisorChat: (runId, content) =>
     ipcRenderer.invoke(IPC.ORCHESTRATOR_SUPERVISOR_CHAT, runId, content),
@@ -263,6 +276,8 @@ const api: PirtenApi = {
   testMirrors: () => ipcRenderer.invoke(IPC.SYSTEM_TEST_MIRRORS),
   installCli: (target, options) => ipcRenderer.invoke(IPC.SYSTEM_INSTALL_CLI, target, options),
   uninstallCli: (target) => ipcRenderer.invoke(IPC.SYSTEM_UNINSTALL_CLI, target),
+  reinstallClis: (targets, options) =>
+    ipcRenderer.invoke(IPC.SYSTEM_REINSTALL_CLI, targets, options),
   runAutoSetup: (input) => ipcRenderer.invoke(IPC.SYSTEM_AUTO_SETUP, input),
   pickDirectory: () => ipcRenderer.invoke(IPC.SYSTEM_PICK_DIRECTORY),
   pickFiles: () => ipcRenderer.invoke(IPC.SYSTEM_PICK_FILES),
@@ -274,6 +289,7 @@ const api: PirtenApi = {
   dshResetHome: () => ipcRenderer.invoke(IPC.DSH_RESET_HOME),
   dshListConversations: (query) => ipcRenderer.invoke(IPC.DSH_LIST_CONVERSATIONS, query),
   dshCreateConversation: (input) => ipcRenderer.invoke(IPC.DSH_CREATE_CONVERSATION, input),
+  dshRenameConversation: (input) => ipcRenderer.invoke(IPC.DSH_RENAME_CONVERSATION, input),
   dshDeleteConversation: (id) => ipcRenderer.invoke(IPC.DSH_DELETE_CONVERSATION, id),
   dshGetMessages: (conversationId) => ipcRenderer.invoke(IPC.DSH_GET_MESSAGES, conversationId),
   dshSendQuery: (input) => ipcRenderer.invoke(IPC.DSH_SEND_QUERY, input),

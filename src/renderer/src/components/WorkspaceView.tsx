@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import {
   Button,
   Drawer,
+  Dropdown,
   Empty,
   Input,
   Modal,
@@ -51,6 +52,7 @@ import {
   Sparkles,
   Square,
   Target,
+  Terminal,
   Trash2,
   Wrench,
   X,
@@ -1238,6 +1240,43 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     }
   }
 
+  const handleRenameConversation = (conv: DshConversation) => {
+    let draft = conv.title
+    Modal.confirm({
+      title: '重命名对话',
+      content: (
+        <Input
+          autoFocus
+          defaultValue={conv.title}
+          maxLength={60}
+          placeholder="输入新对话标题"
+          onChange={(e) => {
+            draft = e.target.value
+          }}
+        />
+      ),
+      okText: '保存',
+      cancelText: '取消',
+      onOk: async () => {
+        const nextTitle = draft.trim()
+        if (!nextTitle) {
+          message.warning('标题不能为空')
+          return
+        }
+        try {
+          await window.pirtenApi.dshRenameConversation({
+            conversationId: conv.id,
+            title: nextTitle
+          })
+          await refreshConversations()
+          message.success('已重命名对话')
+        } catch (err) {
+          message.error(`重命名失败：${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+    })
+  }
+
   const handleDeleteConversation = (conv: DshConversation) => {
     const isRunning = runningConvIdSet.has(conv.id)
     const activeCount = activeTaskCountByConv.get(conv.id) ?? 0
@@ -1257,23 +1296,32 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         void refreshConversations()
       })
     }
-    if (isRunning || activeCount > 0) {
-      Modal.confirm({
-        title: '确认删除该对话？',
-        content: [
-          isRunning ? '该对话当前正在运行中。' : '',
-          activeCount > 0 ? `该对话关联了 ${activeCount} 个活跃子任务（删除后子任务记录会保留并标记为「原对话已删除」）。` : ''
-        ]
-          .filter(Boolean)
-          .join(' '),
-        okText: '确认删除',
-        okButtonProps: { danger: true },
-        cancelText: '取消',
-        onOk: performDelete
-      })
-      return
+    const openConfirm = (rescuableCount: number) => {
+      if (isRunning || activeCount > 0 || rescuableCount > 0) {
+        Modal.confirm({
+          title: rescuableCount > 0 ? '删除前提醒：存在可补救的未通过会话' : '确认删除该对话？',
+          content: [
+            rescuableCount > 0
+              ? `该对话下有 ${rescuableCount} 条处于 24 小时冷静期内、仍可「一键补救」的未通过会话！删除对话不会自动补救，建议先前往「质量与补救」处理后再删除。`
+              : '',
+            isRunning ? '该对话当前正在运行中。' : '',
+            activeCount > 0 ? `该对话关联了 ${activeCount} 个活跃子任务（删除后子任务记录会保留并标记为「原对话已删除」）。` : ''
+          ]
+            .filter(Boolean)
+            .join(' '),
+          okText: '确认删除',
+          okButtonProps: { danger: true },
+          cancelText: '取消',
+          onOk: performDelete
+        })
+        return
+      }
+      performDelete()
     }
-    performDelete()
+    void window.pirtenApi
+      .getRescuableSummary()
+      .then((summary) => openConfirm(summary.byConversationId[conv.id] ?? 0))
+      .catch(() => openConfirm(0))
   }
 
   const handleNewChat = async (workspaceDir?: string | null) => {
@@ -2775,6 +2823,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                             <CheckCircle2 size={10} />
                             门禁已达
                           </span>
+                        ) : ['paused', 'failed', 'ready_to_merge'].includes(task.status) ? (
+                          <span className="worker-gate-badge pending" style={{ color: '#f59e0b' }}>
+                            未达标（差 {Math.max(0, 15 - asstTurns)} 轮）
+                          </span>
                         ) : (
                           <span className="worker-gate-badge pending">
                             门禁 {asstTurns}/{MIN_SAFE_ASSISTANT_TURNS}
@@ -2986,6 +3038,14 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                                 </div>
                               </div>
                               <div className="conv-tree-actions" onClick={(e) => e.stopPropagation()}>
+                                <Tooltip title="重命名对话">
+                                  <Button
+                                    size="small"
+                                    type="text"
+                                    icon={<Pencil size={11} />}
+                                    onClick={() => handleRenameConversation(c)}
+                                  />
+                                </Tooltip>
                                 <Tooltip title="移至其他文件夹">
                                   <Button
                                     size="small"
@@ -3269,7 +3329,105 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         onClose={() => setInspectTaskId(null)}
         extra={
           inspectTask && (
-            <Space size="small">
+            <Space size="small" wrap>
+              {['paused', 'failed', 'ready_to_merge'].includes(inspectTask.status) &&
+                inspectSession &&
+                (inspectSession.userTurns < (settings.minUserTurns || MIN_USER_TURNS) ||
+                  inspectSession.assistantAndToolTurns < 15) && (
+                  <Button
+                    size="small"
+                    icon={<Zap size={12} />}
+                    onClick={() => {
+                      void window.pirtenApi
+                        .sendFollowup(
+                          inspectTask.id,
+                          '请对当前改动做一次完整的代码审查、边界条件核对与测试验证，并汇报实际执行结果。'
+                        )
+                        .then(() => message.success('已发送补验追问'))
+                        .catch((err) =>
+                          message.error(`发送失败：${err instanceof Error ? err.message : String(err)}`)
+                        )
+                    }}
+                  >
+                    补一轮验证
+                  </Button>
+                )}
+              {inspectTask.status !== 'merged' &&
+                !['running', 'handing_off', 'verifying', 'queued'].includes(inspectTask.status) && (
+                  <Button
+                    size="small"
+                    icon={<Play size={12} />}
+                    onClick={() => void window.pirtenApi.resumeTask(inspectTask.id)}
+                  >
+                    继续
+                  </Button>
+                )}
+              {inspectSession?.externalSessionId && inspectTask.worktreePath && (
+                <>
+                  <Button
+                    size="small"
+                    icon={<Terminal size={12} />}
+                    onClick={() => {
+                      void window.pirtenApi
+                        .attachTerminal(inspectTask.id)
+                        .then(() => message.success('已尝试打开终端接管'))
+                        .catch((err) =>
+                          message.error(`接管失败：${err instanceof Error ? err.message : String(err)}`)
+                        )
+                    }}
+                  >
+                    终端接管
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<Copy size={12} />}
+                    onClick={() => {
+                      void window.pirtenApi
+                        .getResumeCommand(inspectTask.id)
+                        .then((cmd) => navigator.clipboard.writeText(cmd))
+                        .then(() => message.success('已复制恢复命令到剪贴板'))
+                        .catch((err) =>
+                          message.error(`获取命令失败：${err instanceof Error ? err.message : String(err)}`)
+                        )
+                    }}
+                  >
+                    复制恢复命令
+                  </Button>
+                </>
+              )}
+              {inspectTask.worktreePath &&
+                inspectTask.status !== 'merged' &&
+                !['running', 'handing_off', 'verifying'].includes(inspectTask.status) && (
+                  <Dropdown
+                    menu={{
+                      items: (['codex', 'opencode', 'gemini-cli'] as const)
+                        .filter((cli) => cli !== inspectTask.cliType)
+                        .map((cli) => ({
+                          key: cli,
+                          label:
+                            cli === 'codex'
+                              ? '换用 Codex CLI 续跑'
+                              : cli === 'opencode'
+                                ? '换用 OpenCode 续跑'
+                                : '换用 Gemini CLI 续跑',
+                          onClick: () => {
+                            void window.pirtenApi
+                              .continueTaskWithCli({ taskId: inspectTask.id, cliType: cli })
+                              .then(() => message.success(`已切换为 ${cli} 继续执行`))
+                              .catch((err) =>
+                                message.error(
+                                  `切换失败：${err instanceof Error ? err.message : String(err)}`
+                                )
+                              )
+                          }
+                        }))
+                    }}
+                  >
+                    <Button size="small">
+                      换 CLI 续跑 <ChevronDown size={11} />
+                    </Button>
+                  </Dropdown>
+                )}
               {inspectTask.worktreePath && inspectTask.branchName && (
                 <Button size="small" icon={<RefreshCw size={12} />} loading={refreshingDiff} onClick={() => void refreshInspectDiff(inspectTask)}>
                   刷新 Diff

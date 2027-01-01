@@ -472,6 +472,8 @@ export interface CliUpdateInfo {
   registryUsed?: string | null
 }
 
+export type CodexApprovalPolicy = 'never' | 'on-failure' | 'on-request'
+
 export type AccountSelectionStrategy =
   | 'pass-rate'
   | 'round-robin'
@@ -495,6 +497,8 @@ export interface AppSettings {
   minAssistantTurns: number
   planFirstUserTurn?: boolean
   singleAccountPerRun?: boolean
+  codexApprovalPolicy?: CodexApprovalPolicy
+  maxConsecutiveRetries?: number
   accountSelectionStrategy?: AccountSelectionStrategy
   defaultManualAccountId?: string | null
   enableBwrapOnLinux: boolean
@@ -783,6 +787,12 @@ export interface CreateManualTaskInput {
   workerModel?: string
   reasoningEffort?: ReasoningEffort
   conversationId?: string | null
+}
+
+export interface RescuableSummary {
+  totalRescuable: number
+  byConversationId: Record<string, number>
+  byTaskId: Record<string, number>
 }
 
 export interface ResetSettingsOptions {
